@@ -1,7 +1,7 @@
-export const PIPETTE_STAND_POS: [number, number, number] = [-2.13, 0.34, -1.85];
-export const MAIN_BEAKER_POS: [number, number, number] = [-3.3, 0.0, -1.85];
-export const ICE_BATH_CUP_POS: [number, number, number] = [2.8, 0.12, 0.6];
-export const FLASK_POUR_POS: [number, number, number] = [0.36, 1.66, 0.0];
+export const PIPETTE_STAND_POS: [number, number, number] = [2.05, 0.08, -0.95];
+export const MAIN_BEAKER_POS: [number, number, number] = [-1.35, 0.0, -0.95];
+export const ICE_BATH_CUP_POS: [number, number, number] = [2.85, 0.14, 0.35];
+export const FLASK_POUR_POS: [number, number, number] = [0.38, 1.48, 0.25];
 export const WASTE_BEAKER_XZ: [number, number] = [-1.18, -0.58];
 
 export const PIPETTE_MOVE_SEC = 1.5;
@@ -24,7 +24,7 @@ export function getSampleCupBenchXZ(index: number): [number, number] {
   const clamped = Math.max(0, Math.min(9, Math.floor(index)));
   const row = Math.floor(clamped / 5);
   const col = clamped % 5;
-  return [-4.6 + col * 0.65, row === 0 ? -0.7 : 0.7];
+  return [-4.55 + col * 0.68, row === 0 ? -0.55 : 0.55];
 }
 
 export function easeInOutCubic(t: number): number {

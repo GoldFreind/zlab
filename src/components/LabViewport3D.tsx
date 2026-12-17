@@ -148,9 +148,9 @@ export function LabViewport3D({
     if (unitId === '3as-u1-kinetics') {
       if (u1Method === 0) {
         return {
-          top: { label: 'منظر علوي', pos: [-0.3, 6.8, 1.3] as [number, number, number], target: [-0.3, 0.6, 0.0] as [number, number, number] },
-          instrument: { label: 'تقريب على السحاحة', pos: [0.72, 3.55, 2.55] as [number, number, number], target: [0.0, 3.25, 0.0] as [number, number, number] },
-          focus: { label: 'تقريب على الدورق', pos: [0.65, 1.5, 1.95] as [number, number, number], target: [0.0, 0.75, 0.0] as [number, number, number] },
+          top: { label: 'منظر علوي', pos: [-0.3, 6.8, 1.45] as [number, number, number], target: [-0.3, 0.6, 0.0] as [number, number, number] },
+          instrument: { label: 'تقريب على السحاحة', pos: [0.72, 3.35, 2.65] as [number, number, number], target: [0.0, 2.75, 0.25] as [number, number, number] },
+          focus: { label: 'تقريب على الدورق', pos: [0.65, 1.45, 2.15] as [number, number, number], target: [0.0, 0.68, 0.25] as [number, number, number] },
         };
       }
       if (u1Method === 1) {
@@ -434,6 +434,8 @@ export function LabViewport3D({
     const mats = createLabMaterialLibrary(isSoftGl, maxAnisotropy);
 
     // Dark Walnut Laboratory Benchtop (11.4 x 5.2) framed with Ebonized Black Rubber/Wood Edge Trim (#1c1917)
+    // Hidden automatically during 3AS Unit 1 Method 0 (which provides its own Blender table & legs from labtitsuivi.glb)
+    const benchGroup = new THREE.Group();
     const benchTop = new THREE.Mesh(
       new THREE.BoxGeometry(11.4, 0.24, 5.2),
       mats.benchSurface,
@@ -441,7 +443,7 @@ export function LabViewport3D({
     benchTop.position.set(0, -0.12, 0);
     benchTop.castShadow = true;
     benchTop.receiveShadow = true;
-    scene.add(benchTop);
+    benchGroup.add(benchTop);
 
     const benchTrimFront = new THREE.Mesh(
       new THREE.BoxGeometry(11.64, 0.26, 0.12),
@@ -467,7 +469,8 @@ export function LabViewport3D({
       trim.castShadow = true;
       trim.receiveShadow = true;
     });
-    scene.add(benchTrimFront, benchTrimBack, benchTrimLeft, benchTrimRight);
+    benchGroup.add(benchTrimFront, benchTrimBack, benchTrimLeft, benchTrimRight);
+    scene.add(benchGroup);
 
     // Dark-Slate Science Classroom Backdrop (slate gradient wall, dynamic high-res chalkboard, wooden shelves & reagent bottles)
     const initialBoardKey = getChalkboardKey(unitIdRef.current, visualStateRef.current);
@@ -489,7 +492,7 @@ export function LabViewport3D({
         currentApparatus.dispose();
         currentApparatus = null;
       }
-      currentApparatus = createApparatusForUnit(nextUnit, mats, maxAnisotropy);
+      currentApparatus = createApparatusForUnit(nextUnit, mats, maxAnisotropy, requestRender);
       currentApparatus.group.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
           const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
@@ -716,6 +719,12 @@ export function LabViewport3D({
 
       controls.update();
       camera.updateMatrixWorld();
+
+      const useBlenderBench =
+        unitIdRef.current === '3as-u1-kinetics' &&
+        Math.round(visualStateRef.current.unit1Method ?? 0) === 0;
+      benchGroup.visible = !useBlenderBench;
+      classroomBackdrop.setFloorY(useBlenderBench ? -3.05 : -0.25);
 
       if (currentApparatus) {
         currentApparatus.update(visualStateRef.current, elapsed);

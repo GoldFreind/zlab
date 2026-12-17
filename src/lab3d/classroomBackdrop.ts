@@ -5,6 +5,7 @@ import { renderChalkboardCanvas } from './chalkboardRenderer';
 export interface ClassroomBackdropHandle {
   group: THREE.Group;
   updateChalkboard: (boardKey: string) => void;
+  setFloorY: (y: number) => void;
   dispose: () => void;
 }
 
@@ -65,8 +66,8 @@ export function createClassroomBackdrop(
       metalness: 0.02,
     }),
   );
-  const backWall = new THREE.Mesh(new THREE.PlaneGeometry(34, 14), wallMat);
-  backWall.position.set(0, 4.6, -4.6);
+  const backWall = new THREE.Mesh(new THREE.PlaneGeometry(34, 16), wallMat);
+  backWall.position.set(0, 3.6, -4.6);
   backWall.receiveShadow = true;
   group.add(backWall);
 
@@ -327,6 +328,11 @@ export function createClassroomBackdrop(
       currentBoardKey = nextKey;
       renderChalkboardCanvas(chalkCanvas, nextKey);
       chalkTex.needsUpdate = true;
+    },
+    setFloorY: (y: number) => {
+      if (floorMesh.position.y !== y) {
+        floorMesh.position.y = y;
+      }
     },
     dispose: () => {
       for (const d of disposables) {

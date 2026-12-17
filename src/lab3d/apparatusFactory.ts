@@ -230,6 +230,7 @@ export function createApparatusForUnit(
   unitId: UnitId,
   mats: LabMaterialLibrary,
   maxAnisotropy: number,
+  onAssetLoaded?: () => void,
 ): ApparatusHandle {
   const group = new THREE.Group();
   const disposables: { dispose: () => void }[] = [];
@@ -245,7 +246,7 @@ export function createApparatusForUnit(
   };
 
   if (unitId === '3as-u1-kinetics') {
-    return createUnit1Apparatus(mats, maxAnisotropy);
+    return createUnit1Apparatus(mats, maxAnisotropy, onAssetLoaded);
   }
 
   if (unitId === '3as-u2-mechanics') {

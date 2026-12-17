@@ -18,7 +18,7 @@ const SAMPLE_CUP_COORDS: [number, number][] = (() => {
   const coords: [number, number][] = [];
   for (let row = 0; row < 2; row++) {
     for (let col = 0; col < 5; col++) {
-      coords.push([-4.6 + col * 0.65, row === 0 ? -0.7 : 0.7]);
+      coords.push([-4.55 + col * 0.68, row === 0 ? -0.55 : 0.55]);
     }
   }
   return coords;
@@ -40,24 +40,23 @@ export function getLabelsForUnit(
     const method = Math.round(vs.unit1Method ?? 0);
 
     if (method === 0) {
-      const overWaste = (vs.buretteOverWaste ?? 0) > 0.5;
       const vAdded = vs.buretteVolumeAddedMl ?? 0;
       const activeIdx = Math.round(vs.activeSampleIndex ?? -1);
       const titratedCount = Math.round(vs.titratedCount ?? 0);
 
-      let cupAnchor: [number, number, number] = [-3.3, 1.22, 0.7];
+      let cupAnchor: [number, number, number] = [-3.19, 0.95, 0.55];
       let cupDynamic: string | undefined = `${titratedCount}/10`;
 
       if (hoveredSample && hoveredSample.index >= 0 && hoveredSample.index < SAMPLE_CUP_COORDS.length) {
         const [cx, cz] = SAMPLE_CUP_COORDS[hoveredSample.index];
-        cupAnchor = [cx, 1.22, cz];
+        cupAnchor = [cx, 0.95, cz];
         const isDone = (vs[`cupTitrated_${hoveredSample.index}`] ?? 0) > 0.5;
         cupDynamic = isDone
           ? `#${hoveredSample.index + 1} ✓`
           : `#${hoveredSample.index + 1}`;
       } else if (activeIdx >= 0 && activeIdx < SAMPLE_CUP_COORDS.length) {
         const [cx, cz] = SAMPLE_CUP_COORDS[activeIdx];
-        cupAnchor = [cx, 1.22, cz];
+        cupAnchor = [cx, 0.95, cz];
         cupDynamic = `#${activeIdx + 1}`;
       }
 
@@ -67,7 +66,7 @@ export function getLabelsForUnit(
           title: 'البيشر الرئيسي (100 mL)',
           roleHint:
             'يُحضّر فيه المزيج التفاعلي الابتدائي (100 mL) عند t = 0 ثم يُقسّم بالماصة على الكؤوس العشرة.',
-          anchor: [-3.3, 1.35, -1.85],
+          anchor: [-1.35, 1.0, -0.95],
           stemPx: 14,
         },
         {
@@ -76,7 +75,7 @@ export function getLabelsForUnit(
           dynamicValue: `${vAdded.toFixed(2)} mL`,
           roleHint:
             'تُملأ بمحلول ثيوكبريتات الصوديوم لمعايرة ثنائي اليود وتحديد حجم التكافؤ V_E.',
-          anchor: [overWaste ? -1.18 : 0.0, 3.25, overWaste ? -0.58 : 0.0],
+          anchor: [0.0, 3.1, 0.25],
           stemPx: 14,
         },
         {
@@ -84,7 +83,7 @@ export function getLabelsForUnit(
           title: 'دورق المعايرة',
           roleHint:
             'يُفرغ فيه الكأس المبرّد أثناء التنقيط من السحاحة حتى زوال اللون عند التكافؤ.',
-          anchor: [0.46, 1.55, 0.0],
+          anchor: [0.42, 1.35, 0.25],
           stemPx: 14,
         },
         {
@@ -92,7 +91,7 @@ export function getLabelsForUnit(
           title: 'محرك مغناطيسي',
           roleHint:
             'يدوّر القضيب المغناطيسي داخل الدورق لضمان تجانس المزيج التفاعلي.',
-          anchor: [0.0, 0.25, 0.85],
+          anchor: [0.0, 0.25, 0.95],
           stemPx: 12,
         },
         {
@@ -101,7 +100,7 @@ export function getLabelsForUnit(
           dynamicValue: `${(vs.iceBathTempC ?? 25).toFixed(1)} °C`,
           roleHint:
             'يُوضع فيه الكأس المختار لإيقاف التفاعل فوراً بالتبريد المفاجئ إلى 0°C.',
-          anchor: [2.8, 1.15, 0.65],
+          anchor: [2.85, 0.9, 0.35],
           stemPx: 14,
         },
         {
@@ -118,7 +117,7 @@ export function getLabelsForUnit(
           title: 'صمغ النشاء',
           roleHint:
             'كاشف لوني يُضاف قبيل التكافؤ لتكوين معقد أزرق نيلي داكن مع I₂.',
-          anchor: [3.12, 1.72, -1.1],
+          anchor: [3.45, 1.25, -0.95],
           stemPx: 14,
         },
         {
@@ -126,7 +125,7 @@ export function getLabelsForUnit(
           title: 'ماصة عيارية (10 mL)',
           roleHint:
             'ماصة زجاجية عيارية (10 mL) مزودة بإجاصة مص مطاطية حمراء لتقسيم المزيج بدقة.',
-          anchor: [-2.13, 1.65, -1.85],
+          anchor: [2.35, 1.85, -0.82],
           stemPx: 14,
         },
       ];
