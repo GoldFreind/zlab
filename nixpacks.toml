@@ -1,0 +1,11 @@
+# Nixpacks configuration for pure Node.js 22 + Vite production server on port 8084
+providers = ["node"]
+
+[variables]
+NIXPACKS_NODE_VERSION = "22"
+NIXPACKS_SPA_CADDY = "false"
+HOST = "0.0.0.0"
+PORT = "8084"
+
+[start]
+cmd = "npm run start"

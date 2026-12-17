@@ -1,0 +1,13 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+github.txt
+vps_ssh.txt
+*key*.json
+credentials.json
+token.json
