@@ -29,21 +29,33 @@ export function createUnit1Apparatus(
   const benchGlb = createUnit1BenchGlb(mats, maxAnisotropy, onAssetLoaded);
   root.add(benchGlb.group);
 
-  // 4 Experiment GLB Sub-Scenes
-  const titrationScene = createUnit1TitrationGlbScene(mats, maxAnisotropy, onAssetLoaded);
-  root.add(titrationScene.group);
+  // Lazy-loaded GLB sub-scenes (only fetch active method on demand to avoid 4x concurrent downloads)
+  type MethodSceneHandle =
+    | ReturnType<typeof createUnit1TitrationGlbScene>
+    | ReturnType<typeof createUnit1ConductimetryGlbScene>
+    | ReturnType<typeof createUnit1PressureGlbScene>
+    | ReturnType<typeof createUnit1GasVolumeGlbScene>;
 
-  const conductScene = createUnit1ConductimetryGlbScene(mats, maxAnisotropy, onAssetLoaded);
-  conductScene.group.visible = false;
-  root.add(conductScene.group);
+  const scenes: (MethodSceneHandle | null)[] = [null, null, null, null];
 
-  const pressureScene = createUnit1PressureGlbScene(mats, maxAnisotropy, onAssetLoaded);
-  pressureScene.group.visible = false;
-  root.add(pressureScene.group);
-
-  const gasVolScene = createUnit1GasVolumeGlbScene(mats, maxAnisotropy, onAssetLoaded);
-  gasVolScene.group.visible = false;
-  root.add(gasVolScene.group);
+  const getOrCreateScene = (m: number): MethodSceneHandle => {
+    const idx = m >= 0 && m <= 3 ? m : 0;
+    let sc = scenes[idx];
+    if (!sc) {
+      if (idx === 0) {
+        sc = createUnit1TitrationGlbScene(mats, maxAnisotropy, onAssetLoaded);
+      } else if (idx === 1) {
+        sc = createUnit1ConductimetryGlbScene(mats, maxAnisotropy, onAssetLoaded);
+      } else if (idx === 2) {
+        sc = createUnit1PressureGlbScene(mats, maxAnisotropy, onAssetLoaded);
+      } else {
+        sc = createUnit1GasVolumeGlbScene(mats, maxAnisotropy, onAssetLoaded);
+      }
+      scenes[idx] = sc;
+      root.add(sc.group);
+    }
+    return sc;
+  };
 
   const defaultCameraPos = new THREE.Vector3(0.01, 0.30, 0.84);
   const defaultCameraTarget = new THREE.Vector3(0.01, 0.16, 0.02);
@@ -53,14 +65,7 @@ export function createUnit1Apparatus(
   let prevUpdateElapsed = 0;
   let activeMethod = 0;
 
-  const getActiveScene = (m: number) =>
-    m === 0
-      ? titrationScene
-      : m === 1
-        ? conductScene
-        : m === 2
-          ? pressureScene
-          : gasVolScene;
+  const getActiveScene = (m: number) => scenes[m >= 0 && m <= 3 ? m : 0];
 
   return {
     group: root,
@@ -74,10 +79,11 @@ export function createUnit1Apparatus(
 
       const m = Math.round(vs.unit1Method ?? 0);
       activeMethod = m;
-      titrationScene.group.visible = m === 0;
-      conductScene.group.visible = m === 1;
-      pressureScene.group.visible = m === 2;
-      gasVolScene.group.visible = m === 3;
+      const activeScene = getOrCreateScene(m);
+      for (let i = 0; i < scenes.length; i++) {
+        const sc = scenes[i];
+        if (sc) sc.group.visible = i === m;
+      }
 
       if (m === 0) {
         defaultCameraPos.set(0.01, 0.30, 0.84);
@@ -89,19 +95,19 @@ export function createUnit1Apparatus(
           loupePos.set(0.135, 0.11, 0.28);
           loupeTarget.set(0.135, 0.075, 0.005);
         }
-        titrationScene.update(vs, elapsed, dtFrame);
+        activeScene.update(vs, elapsed, dtFrame);
       } else if (m === 1) {
         defaultCameraPos.set(0.04, 0.25, 0.66);
         defaultCameraTarget.set(0.04, 0.10, 0.02);
         loupePos.set(-0.18, 0.145, 0.24);
         loupeTarget.set(-0.18, 0.092, 0.02);
-        conductScene.update(vs, elapsed, dtFrame);
+        activeScene.update(vs, elapsed, dtFrame);
       } else if (m === 2) {
         defaultCameraPos.set(0.04, 0.25, 0.66);
         defaultCameraTarget.set(0.04, 0.10, 0.02);
         loupePos.set(-0.195, 0.145, 0.24);
         loupeTarget.set(-0.195, 0.092, 0.02);
-        pressureScene.update(vs, elapsed, dtFrame);
+        activeScene.update(vs, elapsed, dtFrame);
       } else {
         defaultCameraPos.set(0.02, 0.29, 0.80);
         defaultCameraTarget.set(0.02, 0.15, 0.02);
@@ -109,31 +115,30 @@ export function createUnit1Apparatus(
         const meniscusY = 0.34 - Math.min(1, vGasMl / 100) * (0.34 - 0.129);
         loupePos.set(0.16, meniscusY + 0.01, 0.22);
         loupeTarget.set(0.16, meniscusY, 0.0);
-        gasVolScene.update(vs, elapsed, dtFrame);
+        activeScene.update(vs, elapsed, dtFrame);
       }
     },
     getInteractiveCursor: (hitObject, vs) => {
       const m = Math.round(vs.unit1Method ?? activeMethod);
-      return getActiveScene(m).getInteractiveCursor?.(hitObject, vs) ?? null;
+      return getActiveScene(m)?.getInteractiveCursor?.(hitObject, vs) ?? null;
     },
     getBlockedDragHint: (hitObject, vs) => {
       const m = Math.round(vs.unit1Method ?? activeMethod);
-      return getActiveScene(m).getBlockedDragHint?.(hitObject, vs) ?? null;
+      return getActiveScene(m)?.getBlockedDragHint?.(hitObject, vs) ?? null;
     },
     beginDrag: (hitObject, vs) => {
       const m = Math.round(vs.unit1Method ?? activeMethod);
-      return getActiveScene(m).beginDrag?.(hitObject, vs) ?? null;
+      return getActiveScene(m)?.beginDrag?.(hitObject, vs) ?? null;
     },
     handleInteractiveClick: (hitObject, vs) => {
       const m = Math.round(vs.unit1Method ?? activeMethod);
-      return getActiveScene(m).handleInteractiveClick?.(hitObject, vs) ?? null;
+      return getActiveScene(m)?.handleInteractiveClick?.(hitObject, vs) ?? null;
     },
     dispose: () => {
       benchGlb.dispose();
-      titrationScene.dispose();
-      conductScene.dispose();
-      pressureScene.dispose();
-      gasVolScene.dispose();
+      for (const sc of scenes) {
+        sc?.dispose();
+      }
       disposeApparatusTree(root, disposables);
     },
   };

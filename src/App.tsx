@@ -1959,9 +1959,16 @@ export default function App() {
             <span>طاولات المخبر</span>
           </button>
 
-          <h1 className="hidden lg:block text-sm font-extrabold tracking-tight text-[#0f172a] whitespace-nowrap shrink-0">
-            المختبر الافتراضي
-          </h1>
+          <div className="hidden lg:flex items-center gap-1.5 shrink-0">
+            <img
+              src="/icon-192.png"
+              alt="شعار زاد الأستاذ"
+              className="w-6 h-6 rounded-md object-contain shrink-0"
+            />
+            <h1 className="text-sm font-extrabold tracking-tight text-[#0f172a] whitespace-nowrap">
+              المختبر الافتراضي
+            </h1>
+          </div>
 
           <div className="hidden sm:flex items-center gap-1.5 min-w-0">
             <select

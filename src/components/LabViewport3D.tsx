@@ -29,6 +29,12 @@ import { createClassroomBackdrop } from '../lab3d/classroomBackdrop';
 import { getChalkboardKey } from '../lab3d/chalkboardRenderer';
 import { getStudioElectronicsCameraPresets } from '../lab3d/unit3StudioGlbApparatus';
 import { ElectricalExpId } from '../physics/useElectricalSolver';
+import {
+  GlbLoadStatus,
+  getGlbLoadStatus,
+  subscribeGlbLoading,
+} from '../lab3d/glbLoader';
+import { ZprofLoadingOverlay } from './ZprofLoadingOverlay';
 
 interface LabViewport3DProps {
   unitId: UnitId;
@@ -85,6 +91,9 @@ export function LabViewport3D({
 
   const [loupeZoom, setLoupeZoom] = useState<number>(2.5);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [glbLoadStatus, setGlbLoadStatus] = useState<GlbLoadStatus>(() =>
+    getGlbLoadStatus(),
+  );
   const [hoveredLabelId, setHoveredLabelId] = useState<string | null>(null);
   const [hoveredSceneLabelId, setHoveredSceneLabelId] = useState<string | null>(null);
   const [cameraMenuOpen, setCameraMenuOpen] = useState<boolean>(false);
@@ -1232,6 +1241,12 @@ export function LabViewport3D({
     sceneApiRef.current?.switchUnit(unitId);
   }, [unitId]);
 
+  useEffect(() => {
+    return subscribeGlbLoading((st) => {
+      setGlbLoadStatus(st);
+    });
+  }, []);
+
   // Trigger render when simulation visual state, play state, labels, or loupe state changes
   useEffect(() => {
     sceneApiRef.current?.requestRender();
@@ -1261,6 +1276,15 @@ export function LabViewport3D({
     >
       {/* Dedicated isolated WebGL canvas container */}
       <div ref={mountRef} className="w-full h-full" />
+
+      <ZprofLoadingOverlay
+        visible={glbLoadStatus.activeCount > 0 && !webglError}
+        title="المختبر الافتراضي — زاد الأستاذ"
+        subtitle="جاري تحميل مجسمات المختبر ثلاثية الأبعاد"
+        status="جاري تجهيز الأجهزة والزجاجيات..."
+        itemsLoaded={glbLoadStatus.itemsLoaded}
+        itemsTotal={glbLoadStatus.itemsTotal}
+      />
 
       {/* Live 3D Drag & Drop Instruction Pill */}
       {dragHud && (

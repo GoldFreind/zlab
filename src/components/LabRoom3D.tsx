@@ -37,6 +37,7 @@ import {
   CorridorExperimentChoice,
   RoomDoorSpec,
 } from './LabCorridor3D';
+import { ZprofLoadingOverlay } from './ZprofLoadingOverlay';
 
 export interface LabRoom3DProps {
   room: RoomDoorSpec;
@@ -884,6 +885,11 @@ export function LabRoom3D({
       {/* Top Room Header */}
       <header className="h-14 shrink-0 z-20 bg-slate-900/95 backdrop-blur border-b border-slate-700 px-4 flex items-center justify-between gap-3 shadow-xs">
         <div className="flex items-center gap-2.5 min-w-0">
+          <img
+            src="/icon-192.png"
+            alt="شعار زاد الأستاذ"
+            className="w-8 h-8 rounded-lg object-contain shrink-0"
+          />
           <button
             type="button"
             data-testid="room-back-corridor-btn"
@@ -941,6 +947,13 @@ export function LabRoom3D({
       {/* Main 3D Lab Room Stage */}
       <div className="relative flex-1 min-h-0">
         <div ref={mountRef} className="w-full h-full" />
+
+        <ZprofLoadingOverlay
+          visible={!benchesLoaded}
+          title="المختبر الافتراضي — زاد الأستاذ"
+          subtitle={`مخبر ${room.roomNumber} · ${room.level}`}
+          status="جاري تجهيز طاولات المخبر والأدوات ثلاثية الأبعاد..."
+        />
 
         <div className="pointer-events-none absolute top-3 right-3 z-10 hidden sm:flex flex-col gap-1.5 rounded-xl bg-slate-900/90 backdrop-blur border border-slate-700 px-3 py-2 text-[11px] text-slate-200 shadow-md">
           <div className="flex items-center gap-1.5 font-bold text-sky-300">

@@ -8,3 +8,13 @@ createRoot(document.getElementById('root')!).render(
     <App />
   </ErrorBoundary>,
 );
+
+const bootLoader = document.getElementById('zlab-boot-loader');
+if (bootLoader) {
+  requestAnimationFrame(() => {
+    bootLoader.classList.add('is-done');
+    window.setTimeout(() => {
+      bootLoader.remove();
+    }, 420);
+  });
+}

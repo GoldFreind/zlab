@@ -21,6 +21,7 @@ import {
   subscribeUnitProgress,
 } from '../data/bacChallenges';
 import { labAudio } from '../utils/labAudio';
+import { ZprofLoadingOverlay } from './ZprofLoadingOverlay';
 import { LevelCode, UnitId } from '../data/curriculum';
 import { Unit1Method } from '../physics/unit1Kinetics';
 import { Unit2SubSim } from '../physics/unit2Mechanics';
@@ -1250,9 +1251,11 @@ export function LabCorridor3D({
       {/* Top Floating Bright Corridor Navigation Bar */}
       <header className="h-14 shrink-0 z-20 bg-white/95 backdrop-blur border-b border-slate-200 px-4 flex items-center justify-between gap-3 shadow-xs">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-200 flex items-center justify-center shrink-0">
-            <Compass className="w-4 h-4 text-sky-600" />
-          </div>
+          <img
+            src="/icon-192.png"
+            alt="شعار زاد الأستاذ"
+            className="w-8 h-8 rounded-lg object-contain shrink-0"
+          />
           <div className="min-w-0">
             <h1 className="text-sm font-extrabold text-slate-900 truncate">
               جناح المخابر الافتراضية ثلاثي الأبعاد
@@ -1312,16 +1315,12 @@ export function LabCorridor3D({
       <div className="relative flex-1 min-h-0">
         <div ref={mountRef} className="w-full h-full" />
 
-        {!glbLoaded && !webglError && (
-          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-[#e6f0fa]/95 backdrop-blur-xs">
-            <div className="flex items-center gap-3 rounded-2xl bg-white/95 border border-sky-200 px-5 py-3 shadow-lg">
-              <div className="w-5 h-5 rounded-full border-2 border-sky-600 border-t-transparent animate-spin" />
-              <span className="text-sm font-bold text-slate-800">
-                جاري تجهيز رواق المخابر ثلاثي الأبعاد...
-              </span>
-            </div>
-          </div>
-        )}
+        <ZprofLoadingOverlay
+          visible={!glbLoaded && !webglError}
+          title="المختبر الافتراضي — زاد الأستاذ"
+          subtitle="جناح المخابر الافتراضية ثلاثي الأبعاد"
+          status="جاري تجهيز رواق المخابر ثلاثي الأبعاد..."
+        />
 
         {enterFadeOpacity > 0.01 && (
           <div

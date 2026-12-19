@@ -3,17 +3,22 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>المختبر الافتراضي للعلوم الفيزيائية — الطور الثانوي الجزائري 2026–2027</title>
+    <title>المختبر الافتراضي للعلوم الفيزيائية — زاد الأستاذ (2026–2027)</title>
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png" />
+    <link rel="icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" href="/icon-512.png" />
     <meta
       name="description"
       content="منصة مختبرات افتراضية ثلاثية الأبعاد للعلوم الفيزيائية في الطور الثانوي الجزائري وفق التدرجات السنوية 2026–2027 بمحركات حساب فيزيائية وكيميائية دقيقة مدمجة."
     />
-    <meta property="og:title" content="المختبر الافتراضي للعلوم الفيزيائية" />
+    <meta property="og:title" content="المختبر الافتراضي للعلوم الفيزيائية — زاد الأستاذ" />
     <meta
       property="og:description"
       content="محاكاة ثلاثية الأبعاد دقيقة لتجارب السنة الأولى والثانية والثالثة ثانوي وفق المنهاج الجزائري 2026–2027."
     />
     <meta property="og:type" content="website" />
+    <meta property="og:image" content="/icon-512.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -21,8 +26,103 @@
       href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+    <style>
+      @keyframes bootOrbitA { 0% { transform: rotateX(70deg) rotateY(-24deg) rotateZ(0deg); } 100% { transform: rotateX(70deg) rotateY(-24deg) rotateZ(360deg); } }
+      @keyframes bootOrbitB { 0% { transform: rotateX(70deg) rotateY(32deg) rotateZ(120deg); } 100% { transform: rotateX(70deg) rotateY(32deg) rotateZ(480deg); } }
+      @keyframes bootOrbitC { 0% { transform: rotateX(68deg) rotateY(82deg) rotateZ(240deg); } 100% { transform: rotateX(68deg) rotateY(82deg) rotateZ(600deg); } }
+      @keyframes bootShock { 0% { transform: scale(0.75); opacity: 0.72; } 100% { transform: scale(1.95); opacity: 0; } }
+      @keyframes bootFloat { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-6px); } }
+      @keyframes bootBar { 0% { transform: translateX(115%); } 100% { transform: translateX(-150%); } }
+      #zlab-boot-loader {
+        position: fixed; inset: 0; z-index: 9999;
+        display: flex; align-items: center; justify-content: center;
+        padding: 24px; text-align: center; font-family: "Cairo", "IBM Plex Sans Arabic", sans-serif;
+        background: radial-gradient(circle at 75% 18%, #1e3a8a 0%, #0A1B3C 52%, #020617 100%);
+        color: #f8fafc; transition: opacity 0.38s ease, visibility 0.38s ease;
+      }
+      #zlab-boot-loader.is-done { opacity: 0; visibility: hidden; pointer-events: none; }
+      #zlab-boot-loader .grid-bg {
+        position: fixed; inset: 0; pointer-events: none; opacity: 0.14;
+        background-image: radial-gradient(rgba(148, 163, 184, 0.55) 1px, transparent 1px);
+        background-size: 26px 26px;
+      }
+      #zlab-boot-loader .card {
+        position: relative; z-index: 2; max-width: 480px; width: 100%;
+        background: rgba(15, 31, 66, 0.80); backdrop-filter: blur(16px);
+        border: 1px solid rgba(56, 189, 248, 0.30); border-radius: 28px;
+        padding: 34px 26px; box-shadow: 0 28px 70px rgba(0, 0, 0, 0.58);
+        display: flex; flex-direction: column; align-items: center; gap: 12px;
+      }
+      #zlab-boot-loader .atom-stage {
+        position: relative; width: 152px; height: 152px;
+        display: flex; align-items: center; justify-content: center;
+        perspective: 900px; transform-style: preserve-3d;
+        animation: bootFloat 3.4s ease-in-out infinite;
+      }
+      #zlab-boot-loader .shockwave {
+        position: absolute; inset: 18px; border-radius: 9999px;
+        border: 2px solid rgba(56, 189, 248, 0.48);
+        animation: bootShock 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+      }
+      #zlab-boot-loader .shockwave-2 { animation-delay: 1.2s; border-color: rgba(16, 185, 129, 0.42); }
+      #zlab-boot-loader .orbit {
+        position: absolute; inset: 6px; border-radius: 9999px;
+        border: 1.8px solid rgba(56, 189, 248, 0.55); transform-style: preserve-3d;
+      }
+      #zlab-boot-loader .orbit::after {
+        content: ""; position: absolute; top: -4.5px; left: 50%;
+        width: 9px; height: 9px; margin-left: -4.5px; border-radius: 9999px;
+        background: #38BDF8; box-shadow: 0 0 12px 3px rgba(56, 189, 248, 0.95);
+      }
+      #zlab-boot-loader .orbit-1 { animation: bootOrbitA 2.6s linear infinite; }
+      #zlab-boot-loader .orbit-2 { animation: bootOrbitB 3.1s linear infinite; border-color: rgba(16, 185, 129, 0.58); }
+      #zlab-boot-loader .orbit-2::after { background: #34D399; box-shadow: 0 0 12px 3px rgba(52, 211, 153, 0.95); }
+      #zlab-boot-loader .orbit-3 { animation: bootOrbitC 3.6s linear infinite; border-color: rgba(129, 140, 248, 0.56); }
+      #zlab-boot-loader .orbit-3::after { background: #A5B4FC; box-shadow: 0 0 12px 3px rgba(165, 180, 252, 0.95); }
+      #zlab-boot-loader .logo-wrap { width: 84px; height: 84px; display: flex; align-items: center; justify-content: center; }
+      #zlab-boot-loader .logo-wrap img { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 6px 18px rgba(56, 189, 248, 0.45)); }
+      #zlab-boot-loader .launch-title {
+        font-size: 25px; font-weight: 800; margin: 4px 0 0 0;
+        background: linear-gradient(90deg, #ffffff 0%, #bae6fd 50%, #a7f3d0 100%);
+        -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      }
+      #zlab-boot-loader .welcome-msg {
+        font-size: 14px; font-weight: 700; color: #fde68a;
+        padding: 4px 16px; border-radius: 9999px;
+        background: rgba(251, 191, 36, 0.12); border: 1px solid rgba(253, 230, 138, 0.35);
+      }
+      #zlab-boot-loader .bar {
+        width: 220px; height: 5px; border-radius: 999px;
+        background: rgba(255, 255, 255, 0.12); overflow: hidden;
+      }
+      #zlab-boot-loader .bar > span {
+        display: block; width: 48%; height: 100%; border-radius: 999px;
+        background: linear-gradient(90deg, #38BDF8, #818CF8, #10B981);
+        animation: bootBar 1.15s ease-in-out infinite;
+      }
+      #zlab-boot-loader .status { margin: 0; font-size: 13px; color: #cbd5e1; font-weight: 600; }
+    </style>
   </head>
-  <body class="bg-[#f8fafc] text-[#0f172a] antialiased selection:bg-sky-200 selection:text-sky-950">
+  <body class="bg-[#020617] text-[#0f172a] antialiased selection:bg-sky-200 selection:text-sky-950">
+    <div id="zlab-boot-loader" role="status" aria-live="polite" aria-label="جاري تحميل المختبر الافتراضي">
+      <div class="grid-bg"></div>
+      <div class="card">
+        <div class="atom-stage">
+          <div class="shockwave"></div>
+          <div class="shockwave shockwave-2"></div>
+          <div class="orbit orbit-1"></div>
+          <div class="orbit orbit-2"></div>
+          <div class="orbit orbit-3"></div>
+          <div class="logo-wrap">
+            <img src="/icons/zprof-icon.png" alt="شعار منصة زاد الأستاذ" onerror="this.src='/icon-192.png'" />
+          </div>
+        </div>
+        <h1 class="launch-title">المختبر الافتراضي — زاد الأستاذ</h1>
+        <div class="welcome-msg">منصة المحاكاة ثلاثية الأبعاد للعلوم الفيزيائية</div>
+        <div class="bar"><span></span></div>
+        <p class="status">جارٍ تهيئة بيئة المختبر والأدوات ثلاثية الأبعاد...</p>
+      </div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

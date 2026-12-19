@@ -10,18 +10,89 @@ import {
   tuneUnifiedGlassOrLiquidMaterial,
 } from '../utils/labGlassMaterials';
 
+export interface GlbLoadStatus {
+  activeCount: number;
+  itemsLoaded: number;
+  itemsTotal: number;
+}
+
+const glbListeners = new Set<(status: GlbLoadStatus) => void>();
+let currentGlbStatus: GlbLoadStatus = {
+  activeCount: 0,
+  itemsLoaded: 0,
+  itemsTotal: 0,
+};
+
+function notifyGlbListeners() {
+  const snapshot = { ...currentGlbStatus };
+  for (const listener of glbListeners) {
+    listener(snapshot);
+  }
+}
+
+export function getGlbLoadStatus(): GlbLoadStatus {
+  return { ...currentGlbStatus };
+}
+
+export function subscribeGlbLoading(listener: (status: GlbLoadStatus) => void): () => void {
+  glbListeners.add(listener);
+  listener({ ...currentGlbStatus });
+  return () => {
+    glbListeners.delete(listener);
+  };
+}
+
 let sharedDracoLoader: DRACOLoader | null = null;
+let sharedLoadingManager: THREE.LoadingManager | null = null;
+
+function getSharedLoadingManager(): THREE.LoadingManager {
+  if (!sharedLoadingManager) {
+    const manager = new THREE.LoadingManager();
+    let batchBase = 0;
+    manager.onStart = (_url, loaded, total) => {
+      batchBase = loaded;
+      const batchTotal = Math.max(1, total - batchBase);
+      currentGlbStatus = {
+        activeCount: Math.max(1, total - loaded),
+        itemsLoaded: 0,
+        itemsTotal: batchTotal,
+      };
+      notifyGlbListeners();
+    };
+    manager.onProgress = (_url, loaded, total) => {
+      const batchTotal = Math.max(1, total - batchBase);
+      const batchDone = Math.max(0, Math.min(batchTotal, loaded - batchBase));
+      currentGlbStatus = {
+        activeCount: Math.max(0, total - loaded),
+        itemsLoaded: batchDone,
+        itemsTotal: batchTotal,
+      };
+      notifyGlbListeners();
+    };
+    manager.onLoad = () => {
+      currentGlbStatus = {
+        activeCount: 0,
+        itemsLoaded: currentGlbStatus.itemsTotal,
+        itemsTotal: currentGlbStatus.itemsTotal,
+      };
+      notifyGlbListeners();
+    };
+    sharedLoadingManager = manager;
+  }
+  return sharedLoadingManager;
+}
 
 /**
  * Returns a GLTFLoader configured with a local Draco decoder (/draco/)
- * so Draco-compressed .glb laboratory assets load offline without external CDNs.
+ * and a shared LoadingManager so UI overlays track active .glb downloads.
  */
 export function createConfiguredGltfLoader(): GLTFLoader {
+  const manager = getSharedLoadingManager();
   if (!sharedDracoLoader) {
-    sharedDracoLoader = new DRACOLoader();
+    sharedDracoLoader = new DRACOLoader(manager);
     sharedDracoLoader.setDecoderPath('/draco/');
   }
-  const loader = new GLTFLoader();
+  const loader = new GLTFLoader(manager);
   loader.setDRACOLoader(sharedDracoLoader);
   return loader;
 }
