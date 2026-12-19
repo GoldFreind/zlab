@@ -15,10 +15,12 @@ export const BURETTE_ZERO_DRAIN_SEC = 0.8;
 export const BURETTE_ZERO_TOTAL_SEC =
   BURETTE_ZERO_GLIDE_SEC * 2 + BURETTE_ZERO_DRAIN_SEC;
 
-export const CUP_TO_ICE_SEC = 1.8;
+export const CUP_TO_ICE_SEC = 2.2;
 export const ICE_COOLING_SEC = 2.5;
-export const CUP_TO_FLASK_SEC = 2.2;
-export const SINGLE_DROP_SEC = 1.5;
+export const CUP_TO_FLASK_SEC = 2.6;
+export const STARCH_ADD_SEC = 3.4;
+export const DISCARD_TO_SINK_SEC = 2.2;
+export const SINGLE_DROP_SEC = 1.6;
 
 export function getSampleCupBenchXZ(index: number): [number, number] {
   const clamped = Math.max(0, Math.min(9, Math.floor(index)));

@@ -1,5 +1,12 @@
 import * as THREE from 'three';
 import { UnitId } from '../data/curriculum';
+import mechanicsLabUrl from '../../mechanics_lab.glb?url';
+import opticsLabUrl from '../../optics_lab.glb?url';
+import {
+  createConfiguredGltfLoader,
+  disposeGlbScene,
+  tuneGlbGlassAndLiquidMaterial,
+} from './glbLoader';
 import {
   LabMaterialLibrary,
   createGraduationTexture,
@@ -21,6 +28,48 @@ import { createUnit3Apparatus } from './unit3Apparatus';
 import { createUnit4Apparatus } from './unit4Apparatus';
 import { createUnit5Apparatus } from './unit5Apparatus';
 
+export type SceneDragAction =
+  | 'mixTitrationR1'
+  | 'mixTitrationR2'
+  | 'sampleToIce'
+  | 'iceToFlask'
+  | 'addStarch'
+  | 'toggleDrip'
+  | 'mixConductSolvent'
+  | 'mixConductReactant'
+  | 'immerseProbe'
+  | 'addPressureAcid'
+  | 'addPressureMg'
+  | 'sealPressure'
+  | 'addGasAcid'
+  | 'addGasMg'
+  | 'sealGas'
+  | 'setSpringCompression'
+  | 'releaseFallBody'
+  | 'wireCircuitLink'
+  | 'toggleSwitchPos'
+  | 'calProbePh7'
+  | 'calProbePh4'
+  | 'immersePhProbe'
+  | 'applyPhIndicator'
+  | 'togglePhDrip'
+  | 'setLaserAngle';
+
+export interface ApparatusDragSession {
+  kind: SceneDragAction;
+  sampleIndex?: number;
+  planeMode: 'horizontal' | 'vertical';
+  targetPos: [number, number, number];
+  dropRadius: number;
+  dropIndicatorScale?: number;
+  continuous?: boolean;
+  hintAr: string;
+  dropHintAr: string;
+  onMove: (worldPt: THREE.Vector3, isInsideTarget: boolean) => void;
+  onLiveDragValue?: (worldPt: THREE.Vector3) => number;
+  onEnd: (didDropOnTarget: boolean) => void;
+}
+
 export interface ApparatusHandle {
   group: THREE.Group;
   defaultCameraPos: THREE.Vector3;
@@ -28,6 +77,22 @@ export interface ApparatusHandle {
   loupePos: THREE.Vector3;
   loupeTarget: THREE.Vector3;
   update: (visualState: Record<string, number>, elapsed: number) => void;
+  beginDrag?: (
+    hitObject: THREE.Object3D,
+    visualState: Record<string, number>,
+  ) => ApparatusDragSession | null;
+  getBlockedDragHint?: (
+    hitObject: THREE.Object3D,
+    visualState: Record<string, number>,
+  ) => string | null;
+  getInteractiveCursor?: (
+    hitObject: THREE.Object3D,
+    visualState: Record<string, number>,
+  ) => 'grab' | 'pointer' | null;
+  handleInteractiveClick?: (
+    hitObject: THREE.Object3D,
+    visualState: Record<string, number>,
+  ) => { action: SceneDragAction; index?: number } | null;
   dispose: () => void;
 }
 
@@ -250,15 +315,15 @@ export function createApparatusForUnit(
   }
 
   if (unitId === '3as-u2-mechanics') {
-    return createUnit2Apparatus(mats, maxAnisotropy);
+    return createUnit2Apparatus(mats, maxAnisotropy, onAssetLoaded);
   }
 
   if (unitId === '3as-u3-rc-rl') {
-    return createUnit3Apparatus(mats);
+    return createUnit3Apparatus(mats, maxAnisotropy, onAssetLoaded);
   }
 
   if (unitId === '3as-u4-acids-bases') {
-    return createUnit4Apparatus(mats, maxAnisotropy);
+    return createUnit4Apparatus(mats, maxAnisotropy, onAssetLoaded);
   }
 
   if (unitId === '3as-u5-nuclear') {
@@ -698,7 +763,7 @@ export function createApparatusForUnit(
   }
 
   // ===========================================================================
-  // 2AS UNIT 1: Inclined Track + Elastic Spring + Sliding Block
+  // 2AS UNIT 1: Inclined Track + Blender Helical Spring GLB + Sliding Block
   // ===========================================================================
   if (unitId === '2as-u1-work-energy') {
     const pivotBase = new THREE.Mesh(
@@ -714,56 +779,122 @@ export function createApparatusForUnit(
     inclinePivot.position.set(-1.6, 0.22, 0);
     group.add(inclinePivot);
 
-    const trackLen = 3.8;
-    const track = new THREE.Mesh(
-      new THREE.BoxGeometry(trackLen, 0.1, 0.72),
+    const trackLen = 3.85;
+    const procTrack = new THREE.Mesh(
+      new THREE.BoxGeometry(trackLen, 0.1, 0.68),
       mats.brushedSteel,
     );
-    track.position.set(trackLen / 2, 0, 0);
-    track.castShadow = true;
-    track.receiveShadow = true;
-    inclinePivot.add(track);
+    procTrack.position.set(trackLen / 2, 0, 0);
+    procTrack.castShadow = true;
+    procTrack.receiveShadow = true;
+    inclinePivot.add(procTrack);
 
-    // Fixed spring backstop wall
-    const stopWall = new THREE.Mesh(
-      new THREE.BoxGeometry(0.12, 0.55, 0.72),
+    const procStop = new THREE.Mesh(
+      new THREE.BoxGeometry(0.12, 0.52, 0.68),
       mats.darkSteel,
     );
-    stopWall.position.set(0.06, 0.28, 0);
-    inclinePivot.add(stopWall);
+    procStop.position.set(0.06, 0.26, 0);
+    inclinePivot.add(procStop);
 
-    // Helical spring (scaled on X dynamically)
     const springPts: THREE.Vector3[] = [];
     for (let i = 0; i <= 120; i++) {
-      const a = (i / 120) * Math.PI * 2 * 8;
+      const a = (i / 120) * Math.PI * 2 * 9;
       springPts.push(
-        new THREE.Vector3((i / 120) * 0.95, Math.cos(a) * 0.13, Math.sin(a) * 0.13),
+        new THREE.Vector3((i / 120) * 0.95, Math.cos(a) * 0.125, Math.sin(a) * 0.125),
       );
     }
-    const springMesh = new THREE.Mesh(
+    const procSpring = new THREE.Mesh(
       new THREE.TubeGeometry(new THREE.CatmullRomCurve3(springPts), 100, 0.022, 8, false),
       mats.brushedSteel,
     );
-    springMesh.position.set(0.12, 0.24, 0);
-    inclinePivot.add(springMesh);
+    procSpring.position.set(0.12, 0.25, 0);
+    inclinePivot.add(procSpring);
 
-    // Sliding brass/steel block
-    const block = new THREE.Mesh(
-      new THREE.BoxGeometry(0.42, 0.32, 0.42),
+    const procBlock = new THREE.Mesh(
+      new THREE.BoxGeometry(0.44, 0.32, 0.42),
       mats.brass,
     );
-    block.position.set(1.15, 0.21, 0);
-    block.castShadow = true;
-    inclinePivot.add(block);
+    procBlock.position.set(1.28, 0.21, 0);
+    procBlock.castShadow = true;
+    procBlock.userData = { isSpringBlock: true };
+    inclinePivot.add(procBlock);
 
-    // Optical photogate sensor arch along the track
+    // Optical photogate sensor arch along the track with live LED
     const gate = new THREE.Mesh(
       new THREE.TorusGeometry(0.42, 0.03, 10, 24, Math.PI),
       mats.anodizedBlue,
     );
     gate.rotation.y = Math.PI / 2;
-    gate.position.set(2.1, 0.05, 0);
+    gate.position.set(2.15, 0.05, 0);
     inclinePivot.add(gate);
+
+    const gateLedMat = trackDispose(
+      new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        emissive: 0x10b981,
+        emissiveIntensity: 0.1,
+      }),
+    );
+    const gateLed = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 12), gateLedMat);
+    gateLed.position.set(2.15, 0.49, 0);
+    inclinePivot.add(gateLed);
+
+    let glbRoot: THREE.Group | null = null;
+    let glbSpring: THREE.Object3D | null = null;
+    let glbBlock: THREE.Object3D | null = null;
+    let glbGrip: THREE.Object3D | null = null;
+    let isDisposedSpring = false;
+    let draggingBlock = false;
+    let dragCompressRatio = 0;
+
+    const loader = createConfiguredGltfLoader();
+    loader.load(
+      mechanicsLabUrl,
+      (gltf) => {
+        if (isDisposedSpring) {
+          disposeGlbScene(gltf.scene);
+          return;
+        }
+        glbRoot = gltf.scene;
+        const springParts: THREE.Object3D[] = [];
+        glbRoot.traverse((obj) => {
+          const n = obj.name;
+          if (!n) return;
+          if (n.startsWith('SpringRig_')) {
+            springParts.push(obj);
+          } else if (obj instanceof THREE.Mesh) {
+            obj.visible = false;
+          }
+        });
+        for (const p of springParts) {
+          inclinePivot.add(p);
+          if (p.name.startsWith('SpringRig_Helix_Coil')) {
+            glbSpring = p;
+          } else if (p.name === 'SpringRig_Slider_Block') {
+            glbBlock = p;
+            p.traverse((c) => {
+              c.userData = { isSpringBlock: true };
+            });
+          } else if (p.name === 'SpringRig_Block_Grip') {
+            glbGrip = p;
+            p.traverse((c) => {
+              c.userData = { isSpringBlock: true };
+            });
+          }
+        }
+        if (glbSpring && glbBlock) {
+          procTrack.visible = false;
+          procStop.visible = false;
+          procSpring.visible = false;
+          procBlock.visible = false;
+        }
+        onAssetLoaded?.();
+      },
+      undefined,
+      () => {
+        // fallback cleanly keeps procedural spring active
+      },
+    );
 
     return {
       group,
@@ -771,19 +902,64 @@ export function createApparatusForUnit(
       defaultCameraTarget: new THREE.Vector3(0.1, 0.85, 0),
       loupePos: new THREE.Vector3(-0.9, 0.8, 1.8),
       loupeTarget: new THREE.Vector3(-1.0, 0.5, 0),
+      getInteractiveCursor: (hitObj) =>
+        hitObj.userData?.isSpringBlock ? 'grab' : null,
+      beginDrag: (hitObj) => {
+        if (!hitObj.userData?.isSpringBlock) return null;
+        draggingBlock = true;
+        return {
+          kind: 'setSpringCompression',
+          planeMode: 'horizontal',
+          targetPos: [-0.95, 0.3, 0],
+          dropRadius: 3.5,
+          continuous: true,
+          hintAr: 'اسحب الكتلة يميناً أو يساراً لضغط النابض يدوياً',
+          dropHintAr: 'اسحب الكتلة لضغط النابض',
+          onMove: (pt) => {
+            const localX = Math.max(0.55, Math.min(1.45, pt.x + 1.6));
+            dragCompressRatio = Math.max(0, Math.min(1, (1.3 - localX) / 0.72));
+            const sScale = Math.max(0.35, 1 - dragCompressRatio * 0.58);
+            const bX = 0.12 + sScale * 0.95 + 0.22;
+            if (glbSpring) glbSpring.scale.x = sScale;
+            if (glbBlock) glbBlock.position.x = bX;
+            if (glbGrip) glbGrip.position.x = bX;
+            procSpring.scale.x = sScale;
+            procBlock.position.x = bX;
+          },
+          onLiveDragValue: () => +(0.04 + dragCompressRatio * 0.36).toFixed(2),
+          onEnd: () => {
+            draggingBlock = false;
+          },
+        };
+      },
       update: (vs) => {
         const angleRad = ((vs.angleDeg ?? 15) * Math.PI) / 180;
         inclinePivot.rotation.z = angleRad;
+        if (draggingBlock) return;
 
         const comp = vs.springCompressionRatio ?? 0;
         const sNorm = vs.sNorm ?? 0;
-        const springScale = Math.max(0.38, 1 - comp * 0.55);
-        springMesh.scale.x = springScale;
+        const springScale = Math.max(0.35, 1 - comp * 0.58);
+        const blockX = Math.min(
+          trackLen - 0.25,
+          0.12 + springScale * 0.95 + 0.22 + sNorm * 2.15,
+        );
 
-        const blockX = 0.12 + springScale * 0.95 + 0.21 + sNorm * 2.15;
-        block.position.x = Math.min(trackLen - 0.25, blockX);
+        procSpring.scale.x = springScale;
+        procBlock.position.x = blockX;
+        if (glbSpring) glbSpring.scale.x = springScale;
+        if (glbBlock) glbBlock.position.x = blockX;
+        if (glbGrip) glbGrip.position.x = blockX;
+
+        const gateHit = Math.abs(blockX - 2.15) < 0.26;
+        gateLedMat.color.setHex(gateHit ? 0x10b981 : 0x334155);
+        gateLedMat.emissiveIntensity = gateHit ? 2.4 : 0.1;
       },
-      dispose: disposeGroupGeometries,
+      dispose: () => {
+        isDisposedSpring = true;
+        if (glbRoot) disposeGlbScene(glbRoot);
+        disposeGroupGeometries();
+      },
     };
   }
 
@@ -1196,19 +1372,19 @@ export function createApparatusForUnit(
   }
 
   // ===========================================================================
-  // 1AS UNIT 2: Snell-Descartes Optical Bench (Graduated Disc + IOR 1.48 Glass Hemicylinder + Laser)
+  // 1AS UNIT 2: Snell-Descartes Optical Bench (Blender GLB + Fresnel Glass + Drag-to-Rotate Laser)
   // ===========================================================================
   const discTex = createProtractorTexture(maxAnisotropy);
   const discMat = new THREE.MeshStandardMaterial({
     map: discTex,
-    roughness: 0.55,
-    metalness: 0.15,
+    roughness: 0.45,
+    metalness: 0.12,
   });
   trackDispose(discTex);
   trackDispose(discMat);
 
   const protractorDisc = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.75, 1.82, 0.12, 48),
+    new THREE.CylinderGeometry(1.75, 1.80, 0.11, 48),
     [mats.darkSteel, discMat, mats.darkSteel],
   );
   protractorDisc.position.y = 0.06;
@@ -1218,7 +1394,7 @@ export function createApparatusForUnit(
   group.add(protractorDisc);
   group.add(makeContactShadow(mats.contactShadowTexture, 2.05, 0, 0));
 
-  // Glass Hemicylinder (IOR 1.48, beveled ExtrudeGeometry half-disc occupying z >= 0)
+  // Glass / Plexiglas Hemicylinder (Fresnel Optical Glass occupying z >= 0)
   const hemiShape = new THREE.Shape();
   hemiShape.absarc(0, 0, 0.92, 0, Math.PI, false);
   hemiShape.closePath();
@@ -1238,16 +1414,18 @@ export function createApparatusForUnit(
   hemiMesh.renderOrder = 10;
   group.add(hemiMesh);
 
-  // Articulated Laser Diode Emitter
+  // Articulated Laser Diode Emitter Pivot (origin at (0, 0, 0) so rotating Y orbits laser on r=1.48)
   const laserPivot = new THREE.Group();
-  laserPivot.position.set(0, 0.34, 0);
+  const procLaserGroup = new THREE.Group();
+  procLaserGroup.position.set(0, 0.34, 0);
   const laserBody = new THREE.Mesh(
     new THREE.CylinderGeometry(0.08, 0.09, 0.52, 16),
     mats.anodizedBlue,
   );
   laserBody.rotation.x = Math.PI / 2;
   laserBody.position.set(0, 0, -1.52);
-  laserPivot.add(laserBody);
+  laserBody.userData = { isOpticsLaser: true };
+  procLaserGroup.add(laserBody);
 
   const laserTip = new THREE.Mesh(
     new THREE.CylinderGeometry(0.045, 0.06, 0.1, 14),
@@ -1255,8 +1433,54 @@ export function createApparatusForUnit(
   );
   laserTip.rotation.x = Math.PI / 2;
   laserTip.position.set(0, 0, -1.24);
-  laserPivot.add(laserTip);
+  laserTip.userData = { isOpticsLaser: true };
+  procLaserGroup.add(laserTip);
+  laserPivot.add(procLaserGroup);
   group.add(laserPivot);
+
+  let opticsGlbRoot: THREE.Group | null = null;
+  let isDisposedOptics = false;
+  let isDraggingLaser = false;
+  let draggedAngleDeg = 35;
+
+  const opticsLoader = createConfiguredGltfLoader();
+  opticsLoader.load(
+    opticsLabUrl,
+    (gltf) => {
+      if (isDisposedOptics) {
+        disposeGlbScene(gltf.scene);
+        return;
+      }
+      opticsGlbRoot = gltf.scene;
+      const laserParts: THREE.Object3D[] = [];
+      opticsGlbRoot.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          const mat = obj.material as THREE.Material;
+          if (mat && (mat.name === 'Optical_Glass' || mat.name === 'Borosilicate_Glass')) {
+            tuneGlbGlassAndLiquidMaterial(mat, mats.isSoftwareGl, 'glass');
+          }
+        }
+        if (obj.name.startsWith('Laser_')) {
+          laserParts.push(obj);
+        }
+      });
+      group.add(opticsGlbRoot);
+      if (laserParts.length > 0) {
+        procLaserGroup.visible = false;
+        for (const lp of laserParts) {
+          lp.traverse((c) => {
+            c.userData = { isOpticsLaser: true };
+          });
+          laserPivot.add(lp);
+        }
+      }
+      onAssetLoaded?.();
+    },
+    undefined,
+    () => {
+      // keep fallback procedural laser active if load skipped
+    },
+  );
 
   // Coherent laser beams (incident, refracted, reflected)
   const makeBeam = (hex: number, opacity = 0.95) => {
@@ -1266,7 +1490,7 @@ export function createApparatusForUnit(
       opacity,
     });
     trackDispose(mat);
-    const geo = new THREE.CylinderGeometry(0.018, 0.018, 1.55, 10);
+    const geo = new THREE.CylinderGeometry(0.02, 0.02, 1.55, 10);
     geo.translate(0, 0.775, 0);
     geo.rotateX(Math.PI / 2);
     const mesh = new THREE.Mesh(geo, mat);
@@ -1275,17 +1499,27 @@ export function createApparatusForUnit(
     return { mesh, mat };
   };
 
-  const incidentBeam = makeBeam(0xef4444, 0.95);
-  const refractedBeam = makeBeam(0xef4444, 0.9);
-  const reflectedBeam = makeBeam(0xf97316, 0.35);
+  const incidentBeam = makeBeam(0xef4444, 0.98);
+  const refractedBeam = makeBeam(0xef4444, 0.92);
+  const reflectedBeam = makeBeam(0xf97316, 0.38);
   group.add(incidentBeam.mesh, refractedBeam.mesh, reflectedBeam.mesh);
 
   // Incidence point glowing spot
   const spotMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
   trackDispose(spotMat);
-  const hitSpot = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 12), spotMat);
+  const hitSpot = new THREE.Mesh(new THREE.SphereGeometry(0.052, 12, 12), spotMat);
   hitSpot.position.set(0, 0.34, 0);
   group.add(hitSpot);
+
+  const applyLaserVisual = (i1: number, i2: number, isTIR: boolean) => {
+    laserPivot.rotation.y = i1;
+    incidentBeam.mesh.rotation.y = Math.PI + i1;
+    refractedBeam.mesh.visible = !isTIR;
+    refractedBeam.mesh.rotation.y = i2;
+    reflectedBeam.mesh.rotation.y = Math.PI - i1;
+    reflectedBeam.mat.opacity = isTIR ? 0.98 : 0.32;
+    reflectedBeam.mat.color.setHex(isTIR ? 0xdc2626 : 0xea580c);
+  };
 
   return {
     group,
@@ -1293,6 +1527,32 @@ export function createApparatusForUnit(
     defaultCameraTarget: new THREE.Vector3(0, 0.25, 0.1),
     loupePos: new THREE.Vector3(0.0, 1.9, 0.85),
     loupeTarget: new THREE.Vector3(0, 0.34, 0),
+    getInteractiveCursor: (hitObj) =>
+      hitObj.userData?.isOpticsLaser ? 'grab' : null,
+    beginDrag: (hitObj) => {
+      if (!hitObj.userData?.isOpticsLaser) return null;
+      isDraggingLaser = true;
+      return {
+        kind: 'setLaserAngle',
+        planeMode: 'horizontal',
+        targetPos: [0, 0.34, 0],
+        dropRadius: 4.0,
+        continuous: true,
+        hintAr: 'اسحب الليزر حول القرص المدرّج لتغيير زاوية الورود i₁',
+        dropHintAr: 'حرّك الليزر لضبط زاوية الورود',
+        onMove: (pt) => {
+          const rad = Math.max(0, Math.min((85 * Math.PI) / 180, Math.atan2(-pt.x, -pt.z)));
+          draggedAngleDeg = Math.round((rad * 180) / Math.PI);
+          laserPivot.rotation.y = rad;
+          incidentBeam.mesh.rotation.y = Math.PI + rad;
+          reflectedBeam.mesh.rotation.y = Math.PI - rad;
+        },
+        onLiveDragValue: () => draggedAngleDeg,
+        onEnd: () => {
+          isDraggingLaser = false;
+        },
+      };
+    },
     update: (vs) => {
       const i1 = vs.i1Rad ?? 0.6;
       const i2 = vs.i2Rad ?? 0.38;
@@ -1300,26 +1560,18 @@ export function createApparatusForUnit(
       const n1 = vs.n1 ?? 1.0;
       const n2 = vs.n2 ?? 1.48;
 
-      // Subtle cool water tint when water (n ≈ 1.33) is active vs crystal clear optical glass
       const isWater = (n2 > 1.2 && n2 <= 1.38) || (n1 > 1.2 && n1 <= 1.38);
       hemiMat.color.setHex(isWater ? 0xdcebf2 : 0xffffff);
-      hemiMat.opacity = mats.isSoftwareGl ? (isWater ? 0.36 : 0.40) : 1.0;
+      hemiMat.opacity = mats.isSoftwareGl ? (isWater ? 0.36 : 0.42) : 1.0;
 
-      // Laser rotates in (-Z, -X) quadrant pointing to origin (0, 0)
-      laserPivot.rotation.y = i1;
-
-      // Incident beam from laser to origin
-      incidentBeam.mesh.rotation.y = Math.PI + i1;
-
-      // Refracted beam into (+Z, +X)
-      refractedBeam.mesh.visible = !isTIR;
-      refractedBeam.mesh.rotation.y = i2;
-
-      // Reflected beam into (-Z, +X)
-      reflectedBeam.mesh.rotation.y = Math.PI - i1;
-      reflectedBeam.mat.opacity = isTIR ? 0.95 : 0.28;
-      reflectedBeam.mat.color.setHex(isTIR ? 0xdc2626 : 0xea580c);
+      if (!isDraggingLaser) {
+        applyLaserVisual(i1, i2, isTIR);
+      }
     },
-    dispose: disposeGroupGeometries,
+    dispose: () => {
+      isDisposedOptics = true;
+      if (opticsGlbRoot) disposeGlbScene(opticsGlbRoot);
+      disposeGroupGeometries();
+    },
   };
 }

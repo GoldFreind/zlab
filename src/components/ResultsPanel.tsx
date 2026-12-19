@@ -6,7 +6,17 @@ import {
   LineChart,
   Table2,
   Gauge,
+  Download,
+  Printer,
+  Trophy,
 } from 'lucide-react';
+import {
+  BAC_CHALLENGES,
+  loadAllUnitProgress,
+  saveUnitChallengeResult,
+  subscribeUnitProgress,
+} from '../data/bacChallenges';
+import { exportLabReportCsv, printLabReportPdf } from '../utils/labReportExport';
 import {
   LabMode,
   PRECISION_CONFIG,
@@ -48,7 +58,7 @@ import {
   Unit5DecayMode,
   Unit5ExtendedSnapshot,
 } from '../physics/unit5Nuclear';
-import { InteractiveChart } from './InteractiveChart';
+import { InteractiveChart, TangentSummarySnapshot } from './InteractiveChart';
 import {
   Unit1ControlPanel,
   Unit1TitrationActions,
@@ -89,6 +99,8 @@ export interface Unit3PanelBridge {
   curveKey: Unit3CurveKey;
   onCurveChange: (k: Unit3CurveKey) => void;
   snapshot: Unit3ExtendedSnapshot;
+  wireMask?: number;
+  onChangeWireMask?: (mask: number) => void;
 }
 
 export interface Unit4PanelBridge {
@@ -99,6 +111,8 @@ export interface Unit4PanelBridge {
   curveKey: Unit4CurveKey;
   onCurveChange: (k: Unit4CurveKey) => void;
   snapshot: Unit4ExtendedSnapshot;
+  phCal?: { cal7: boolean; cal4: boolean; immersed: boolean };
+  onPhCalAction?: (step: 'cal7' | 'cal4' | 'immerse' | 'reset') => void;
 }
 
 export interface Unit5PanelBridge {
@@ -146,18 +160,27 @@ export function ResultsPanel({
   const [highlightedSampleIdx, setHighlightedSampleIdx] = useState<number | null>(
     null,
   );
+  const [tangentSummary, setTangentSummary] = useState<TangentSummarySnapshot | undefined>(
+    undefined,
+  );
+  const [unitProgress, setUnitProgress] = useState(() => loadAllUnitProgress()[unit.id]);
   const [checkFeedback, setCheckFeedback] = useState<{
     passed: boolean;
     absError: number;
     expected: number;
+    scorePct?: number;
   } | null>(null);
 
   useEffect(() => {
     setUserAnswer('');
     setCheckFeedback(null);
+    setTangentSummary(undefined);
+    setUnitProgress(loadAllUnitProgress()[unit.id]);
+    return subscribeUnitProgress((all) => setUnitProgress(all[unit.id]));
   }, [unit.id]);
 
   const precisionInfo = PRECISION_CONFIG[precisionTier];
+  const challengeSpec = BAC_CHALLENGES[unit.id];
 
   const handleExamCheck = (e: React.FormEvent) => {
     e.preventDefault();
@@ -168,10 +191,17 @@ export function ResultsPanel({
       snapshot.examExpectedValue,
       precisionInfo.tolerance,
     );
+    const saved = saveUnitChallengeResult(
+      unit.id,
+      parsed,
+      snapshot.examExpectedValue,
+      challengeSpec?.tolerancePct ?? 5,
+    );
     setCheckFeedback({
-      passed: res.passed,
+      passed: res.passed || saved.passed,
       absError: res.absError,
       expected: snapshot.examExpectedValue,
+      scorePct: saved.scorePct,
     });
   };
 
@@ -247,6 +277,8 @@ export function ResultsPanel({
           snapshot={unit1Bridge.snapshot}
           workflow={unit1Bridge.workflow}
           actions={unit1Bridge.actions}
+          params={params}
+          onParamChange={onParamChange}
         />
       )}
 
@@ -276,6 +308,8 @@ export function ResultsPanel({
             unit3Bridge.onSwitchPosChange(pos);
           }}
           snapshot={unit3Bridge.snapshot}
+          wireMask={unit3Bridge.wireMask}
+          onChangeWireMask={unit3Bridge.onChangeWireMask}
         />
       )}
 
@@ -290,6 +324,8 @@ export function ResultsPanel({
           indicatorKey={unit4Bridge.indicatorKey}
           onIndicatorChange={unit4Bridge.onIndicatorChange}
           snapshot={unit4Bridge.snapshot}
+          phCal={unit4Bridge.phCal}
+          onPhCalAction={unit4Bridge.onPhCalAction}
         />
       )}
 
@@ -663,7 +699,7 @@ export function ResultsPanel({
                                 fontWeight="700"
                                 fontFamily="monospace"
                               >
-                                #{p.sampleIndex + 1}
+                                {p.sampleIndex + 1}
                               </text>
                             </g>
                           );
@@ -696,7 +732,7 @@ export function ResultsPanel({
                       data-testid="recorded-titration-table"
                     >
                       <div className="px-3 py-2 border-b border-emerald-100 bg-emerald-50/60 text-xs font-bold text-emerald-900 flex items-center justify-between">
-                        <span>جدول قياسات العينات العشر (#1 – #10)</span>
+                        <span>جدول قياسات العينات العشر (1 – 10)</span>
                         <span dir="ltr" className="font-mono text-[11px] text-emerald-700">
                           {pts.length}/10
                         </span>
@@ -738,14 +774,14 @@ export function ResultsPanel({
                                   <td className="py-1.5 px-1.5 font-bold">
                                     {pt ? (
                                       <span className="text-emerald-700">
-                                        #{idx + 1} ✓
+                                        {idx + 1} ✓
                                       </span>
                                     ) : isActive ? (
                                       <span className="text-sky-700">
-                                        #{idx + 1} …
+                                        {idx + 1} …
                                       </span>
                                     ) : (
-                                      <span>#{idx + 1}</span>
+                                      <span>{idx + 1}</span>
                                     )}
                                   </td>
                                   <td className="py-1.5 px-1.5">
@@ -795,19 +831,55 @@ export function ResultsPanel({
                 );
               })()}
 
-            {/* Precision Evaluation Challenge */}
+            {/* Practical Baccalauréat Challenge & LocalStorage Progress */}
             <form
               onSubmit={handleExamCheck}
+              data-testid="bac-challenge-card"
               className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 flex flex-col gap-2.5"
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-slate-900">
-                  التحقق بدقة التقييم: {precisionInfo.shortLabel}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                  <Trophy className="w-3.5 h-3.5 text-amber-500" />
+                  <span>{challengeSpec ? challengeSpec.title : `التحقق بدقة التقييم: ${precisionInfo.shortLabel}`}</span>
                 </span>
+                {unitProgress && (
+                  <span
+                    data-testid="unit-progress-badge"
+                    className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full border ${
+                      unitProgress.completed
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                        : 'bg-amber-50 text-amber-800 border-amber-300'
+                    }`}
+                  >
+                    {unitProgress.completed
+                      ? `✓ مكتمل (${unitProgress.bestScorePct}%)`
+                      : `محاولات: ${unitProgress.attempts} (${unitProgress.bestScorePct}%)`}
+                  </span>
+                )}
               </div>
               <p className="text-xs text-slate-600 leading-relaxed">
-                {activeExamPrompt}
+                {challengeSpec ? challengeSpec.scenarioAr : activeExamPrompt}
               </p>
+              {challengeSpec && (
+                <div className="text-[11px] font-semibold text-sky-900 bg-sky-50 border border-sky-200 rounded-md px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <span>المطلوب: {activeExamPrompt}</span>
+                  {challengeSpec.mysteryParams && (
+                    <button
+                      type="button"
+                      data-testid="launch-mystery-challenge-btn"
+                      onClick={() => {
+                        Object.entries(challengeSpec.mysteryParams!).forEach(([k, v]) => {
+                          onParamChange(k, v);
+                        });
+                        setCheckFeedback(null);
+                      }}
+                      className="px-2 py-0.5 text-[10.5px] font-bold rounded bg-sky-600 hover:bg-sky-500 text-white"
+                    >
+                      تشغيل عينة الامتحان المجهولة
+                    </button>
+                  )}
+                </div>
+              )}
               <div className="flex items-center gap-2">
                 <input
                   type="number"
@@ -822,7 +894,7 @@ export function ResultsPanel({
                   type="submit"
                   className="px-3.5 py-2 text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white rounded-lg transition-colors whitespace-nowrap shrink-0"
                 >
-                  تحقق
+                  تحقق واحفظ
                 </button>
               </div>
 
@@ -842,7 +914,7 @@ export function ResultsPanel({
                   <div className="leading-relaxed">
                     {checkFeedback.passed ? (
                       <span>
-                        إجابة دقيقة ومقبولة ضمن هامش الخطأ ({precisionInfo.shortLabel}).
+                        إجابة دقيقة ومقبولة! تم حفظ تقدمك في دفتر التلميذ ({checkFeedback.scorePct ?? 100}%).
                       </span>
                     ) : (
                       <span>
@@ -861,6 +933,52 @@ export function ResultsPanel({
                 </div>
               )}
             </form>
+
+            {/* Lab Notebook Export Bar (CSV & Printable PDF Worksheet) */}
+            <div
+              data-testid="lab-notebook-export-bar"
+              className="rounded-xl border border-slate-200 bg-white p-3 flex flex-wrap items-center justify-between gap-2"
+            >
+              <span className="text-xs font-bold text-slate-800">
+                دفتر المخبر وتصدير التقرير:
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="export-csv-btn"
+                  onClick={() =>
+                    exportLabReportCsv({
+                      unit,
+                      params,
+                      snapshot,
+                      recordedTitrationPoints: unit1Bridge?.workflow.recordedPoints,
+                      tangentSummary,
+                    })
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>تصدير CSV</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="export-pdf-btn"
+                  onClick={() =>
+                    printLabReportPdf({
+                      unit,
+                      params,
+                      snapshot,
+                      recordedTitrationPoints: unit1Bridge?.workflow.recordedPoints,
+                      tangentSummary,
+                    })
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-300"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>طباعة / PDF</span>
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
@@ -1046,6 +1164,7 @@ export function ResultsPanel({
               }
               recordedPoints={unit1Bridge?.snapshot.recordedCurvePoints}
               highlightedSampleIndex={highlightedSampleIdx}
+              onTangentChange={setTangentSummary}
             />
           </div>
         )}

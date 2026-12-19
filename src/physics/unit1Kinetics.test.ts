@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { computePipetteDistributionState } from './titrationAnimation';
 import {
   INITIAL_TITRATION_WORKFLOW,
   UNIT1_SAMPLE_COUNT,
@@ -232,5 +233,110 @@ test('Unit 1 Method 4 (Gas Volume by water displacement) obeys V_gaz(t) = x(t) *
   );
   assert.ok(gEnd224.currentY < gEnd.currentY);
   assert.equal(gEnd.visualState.unit1Method, 3);
+});
+
+test('Sample labels omit # prefix and pipette distribution fills Cup 10 monotonically without repeating', () => {
+  const pts10 = buildAll10RecordedPoints({ c1: 0.1, c2: 0.3, temp: 25, catalyst: 0 });
+  const snap = computeUnit1Simulation(
+    'titration',
+    { c1: 0.1, c2: 0.3, temp: 25, catalyst: 0 },
+    30,
+    'educational',
+    'x',
+    {
+      ...INITIAL_TITRATION_WORKFLOW,
+      buretteFilledAndZeroed: true,
+      reactantsMixed: true,
+      recordedPoints: pts10,
+    },
+  );
+  assert.equal(snap.recordedCurvePoints[0].label, '1');
+  assert.equal(snap.recordedCurvePoints[9].label, '10');
+  assert.ok(snap.recordedCurvePoints.every((pt) => !(pt.label ?? '').includes('#')));
+
+  let maxCup10 = 0;
+  for (let sec = 0; sec <= 25; sec += 0.2) {
+    const pState = computePipetteDistributionState(sec);
+    const cup10 = pState.cupFillLevels[9];
+    assert.ok(
+      cup10 >= maxCup10 - 1e-9,
+      `Cup 10 fill level regressed at t=${sec.toFixed(1)}s: ${cup10} < ${maxCup10}`,
+    );
+    maxCup10 = cup10;
+  }
+  assert.equal(computePipetteDistributionState(25).isDone, true);
+  assert.equal(computePipetteDistributionState(25).distributedCount, 10);
+});
+
+test('Realistic lab incidents: bypassed quench drifts VE upward and loose stopper leaks H2 gas', () => {
+  const quenched = computeUnit1Simulation(
+    'titration',
+    { c1: 0.1, c2: 0.3, temp: 25, catalyst: 0 },
+    3,
+    'educational',
+    'x',
+    {
+      ...INITIAL_TITRATION_WORKFLOW,
+      buretteFilledAndZeroed: true,
+      reactantsMixed: true,
+      activeSampleIndex: 0,
+      sampleInIceBath: true,
+      sampleInFlask: true,
+      sampleTimeMin: 3,
+      quenchBypassed: false,
+      unquenchedElapsedMin: 0,
+    },
+  );
+  const unquenched = computeUnit1Simulation(
+    'titration',
+    { c1: 0.1, c2: 0.3, temp: 25, catalyst: 0 },
+    3,
+    'educational',
+    'x',
+    {
+      ...INITIAL_TITRATION_WORKFLOW,
+      buretteFilledAndZeroed: true,
+      reactantsMixed: true,
+      activeSampleIndex: 0,
+      sampleInIceBath: true,
+      sampleInFlask: true,
+      sampleTimeMin: 3,
+      quenchBypassed: true,
+      unquenchedElapsedMin: 4.5,
+    },
+  );
+  assert.ok(unquenched.currentSampleTrueVeMl > quenched.currentSampleTrueVeMl + 0.5);
+  assert.equal(unquenched.visualState.quenchBypassed, 1);
+
+  const sealedPress = computeUnit1Simulation(
+    'pressure',
+    { c1: 0.1, c2: 0.3, temp: 25, catalyst: 0 },
+    15,
+    'educational',
+    'P',
+    { ...INITIAL_TITRATION_WORKFLOW, pressureSealedAndStarted: true, gasStopperLoose: false },
+  );
+  const leakingPress = computeUnit1Simulation(
+    'pressure',
+    { c1: 0.1, c2: 0.3, temp: 25, catalyst: 0 },
+    15,
+    'educational',
+    'P',
+    { ...INITIAL_TITRATION_WORKFLOW, pressureSealedAndStarted: true, gasStopperLoose: true },
+  );
+  assert.ok(sealedPress.currentY > 1100);
+  assert.equal(leakingPress.currentY, 1013);
+  assert.equal(leakingPress.visualState.gasStopperLoose, 1);
+
+  const leakingVol = computeUnit1Simulation(
+    'gas_volume',
+    { c1: 0.1, c2: 0.3, vm: 24, temp: 25, catalyst: 0 },
+    15,
+    'educational',
+    'Vgaz',
+    { ...INITIAL_TITRATION_WORKFLOW, gasSealedAndStarted: true, gasStopperLoose: true },
+  );
+  assert.equal(leakingVol.currentY, 0);
+  assert.equal(leakingVol.visualState.gasStopperLoose, 1);
 });
 

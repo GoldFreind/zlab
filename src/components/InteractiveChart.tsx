@@ -1,12 +1,20 @@
-import React, { useMemo, useState } from 'react';
-import { Ruler } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Ruler, CheckCircle2, AlertCircle } from 'lucide-react';
 import { UnitSpec } from '../data/curriculum';
-import { DataPoint, computeTangentAt } from '../physics/rk4';
+import { DataPoint, computeTangentAt, interpolateY } from '../physics/rk4';
 import { SimulationSnapshot } from '../physics/simulationEngine';
 
 export interface RecordedCurvePoint extends DataPoint {
   sampleIndex?: number;
   label?: string;
+}
+
+export interface TangentSummarySnapshot {
+  x0: number;
+  slope: number;
+  asymptoteInterceptX: number | null;
+  studentSlope?: number;
+  studentTauOrHalf?: number;
 }
 
 interface InteractiveChartProps {
@@ -20,6 +28,7 @@ interface InteractiveChartProps {
   slopeUnitOverride?: string;
   recordedPoints?: RecordedCurvePoint[];
   highlightedSampleIndex?: number | null;
+  onTangentChange?: (summary: TangentSummarySnapshot) => void;
 }
 
 export function InteractiveChart({
@@ -33,6 +42,7 @@ export function InteractiveChart({
   slopeUnitOverride,
   recordedPoints,
   highlightedSampleIndex = null,
+  onTangentChange,
 }: InteractiveChartProps) {
   const activeXLabel = xAxisLabelOverride ?? unit.xAxisLabel;
   const activeXUnit = xAxisUnitOverride ?? unit.xAxisUnit;
@@ -42,6 +52,17 @@ export function InteractiveChart({
   const activeSlopeUnit = slopeUnitOverride ?? unit.slopeUnit;
   const [tangentEnabled, setTangentEnabled] = useState(true);
   const [tangentX, setTangentX] = useState<number>(0);
+  const [rulerMode, setRulerMode] = useState<'auto' | 'manual'>('auto');
+  const [rulerP1, setRulerP1] = useState<{ x: number; y: number } | null>(null);
+  const [rulerP2, setRulerP2] = useState<{ x: number; y: number } | null>(null);
+  const [studentHalfInput, setStudentHalfInput] = useState('');
+  const [studentSlopeInput, setStudentSlopeInput] = useState('');
+  const [evalResult, setEvalResult] = useState<{
+    slopeErrPct: number | null;
+    halfErrPct: number | null;
+    passed: boolean;
+  } | null>(null);
+  const dragTargetRef = useRef<'tangent' | 'p1' | 'p2' | null>(null);
 
   const clampedTangentX = Math.max(
     snapshot.xMin,
@@ -98,14 +119,130 @@ export function InteractiveChart({
     snapshot.yMax,
   ]);
 
-  const handleSvgClick = (e: React.MouseEvent<SVGSVGElement>) => {
+  const manualHandle1 = rulerP1 ?? {
+    x: snapshot.xMin,
+    y: interpolateY(snapshot.series, snapshot.xMin),
+  };
+  const manualHandle2 = rulerP2 ?? {
+    x: snapshot.xMin + xSpan * 0.35,
+    y: Math.min(snapshot.yMax, snapshot.yMin + ySpan * 0.72),
+  };
+
+  const manualDx = manualHandle2.x - manualHandle1.x;
+  const manualSlope =
+    Math.abs(manualDx) > 1e-6 ? (manualHandle2.y - manualHandle1.y) / manualDx : 0;
+  const manualInterceptX =
+    typeof snapshot.asymptoteY === 'number' && Math.abs(manualSlope) > 1e-6
+      ? manualHandle1.x + (snapshot.asymptoteY - manualHandle1.y) / manualSlope
+      : null;
+
+  const clientToData = (e: React.PointerEvent<SVGSVGElement>): { x: number; y: number } => {
     const rect = e.currentTarget.getBoundingClientRect();
-    const clickRatio = (e.clientX - rect.left) / rect.width;
-    const svgX = clickRatio * W;
+    const rx = (e.clientX - rect.left) / Math.max(1, rect.width);
+    const ry = (e.clientY - rect.top) / Math.max(1, rect.height);
+    const svgX = rx * W;
+    const svgY = ry * H;
     const dataX = snapshot.xMin + ((svgX - padL) / plotW) * xSpan;
-    const bounded = Math.max(snapshot.xMin, Math.min(snapshot.xMax, dataX));
+    const dataY = snapshot.yMin + ((padT + plotH - svgY) / plotH) * ySpan;
+    return {
+      x: Math.max(snapshot.xMin, Math.min(snapshot.xMax, dataX)),
+      y: Math.max(snapshot.yMin, Math.min(snapshot.yMax, dataY)),
+    };
+  };
+
+  const handleSvgPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    const d = clientToData(e);
     setTangentEnabled(true);
-    setTangentX(bounded);
+    if (rulerMode === 'manual') {
+      const dist1 = Math.hypot(toSvgX(d.x) - toSvgX(manualHandle1.x), toSvgY(d.y) - toSvgY(manualHandle1.y));
+      const dist2 = Math.hypot(toSvgX(d.x) - toSvgX(manualHandle2.x), toSvgY(d.y) - toSvgY(manualHandle2.y));
+      const target = dist1 <= dist2 ? 'p1' : 'p2';
+      dragTargetRef.current = target;
+      if (target === 'p1') setRulerP1(d);
+      else setRulerP2(d);
+    } else {
+      dragTargetRef.current = 'tangent';
+      setTangentX(d.x);
+    }
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if unsupported
+    }
+  };
+
+  const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!dragTargetRef.current) return;
+    const d = clientToData(e);
+    if (dragTargetRef.current === 'p1') {
+      setRulerP1(d);
+    } else if (dragTargetRef.current === 'p2') {
+      setRulerP2(d);
+    } else {
+      setTangentX(d.x);
+    }
+  };
+
+  const handleSvgPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    dragTargetRef.current = null;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+    if (tangent && onTangentChange) {
+      onTangentChange({
+        x0: tangent.x0,
+        slope: tangent.slope,
+        asymptoteInterceptX: tangent.asymptoteInterceptX,
+        studentSlope: rulerMode === 'manual' ? manualSlope : undefined,
+        studentTauOrHalf: studentHalfInput ? parseFloat(studentHalfInput) : undefined,
+      });
+    }
+  };
+
+  const theoreticalMarkerX = snapshot.markers[0]?.x ?? snapshot.examExpectedValue;
+
+  const evaluateStudentReadings = () => {
+    const activeSlope =
+      studentSlopeInput.trim() !== ''
+        ? parseFloat(studentSlopeInput.replace(',', '.'))
+        : rulerMode === 'manual'
+          ? manualSlope
+          : NaN;
+    const activeHalf =
+      studentHalfInput.trim() !== ''
+        ? parseFloat(studentHalfInput.replace(',', '.'))
+        : rulerMode === 'manual' && manualInterceptX !== null
+          ? manualInterceptX
+          : NaN;
+
+    const refSlope = tangent?.slope ?? 0;
+    const slopeErrPct =
+      !Number.isNaN(activeSlope) && Math.abs(refSlope) > 1e-5
+        ? (Math.abs(activeSlope - refSlope) / Math.abs(refSlope)) * 100
+        : null;
+    const halfErrPct =
+      !Number.isNaN(activeHalf) && Math.abs(theoreticalMarkerX) > 1e-5
+        ? (Math.abs(activeHalf - theoreticalMarkerX) / Math.abs(theoreticalMarkerX)) * 100
+        : null;
+
+    const passed =
+      (slopeErrPct === null || slopeErrPct <= 8) &&
+      (halfErrPct === null || halfErrPct <= 8) &&
+      (slopeErrPct !== null || halfErrPct !== null);
+    setEvalResult({ slopeErrPct, halfErrPct, passed });
+    if (tangent && onTangentChange) {
+      onTangentChange({
+        x0: tangent.x0,
+        slope: tangent.slope,
+        asymptoteInterceptX: tangent.asymptoteInterceptX,
+        studentSlope: Number.isNaN(activeSlope) ? undefined : activeSlope,
+        studentTauOrHalf: Number.isNaN(activeHalf) ? undefined : activeHalf,
+      });
+    }
   };
 
   const ticks = [0, 0.25, 0.5, 0.75, 1];
@@ -114,7 +251,7 @@ export function InteractiveChart({
     <div className="flex flex-col gap-3" data-testid="interactive-chart-panel">
       {/* Tangent Tool Header Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => setTangentEnabled((v) => !v)}
@@ -126,22 +263,42 @@ export function InteractiveChart({
             }`}
           >
             <Ruler className="w-3.5 h-3.5 text-amber-600" />
-            <span>أداة رسم المماس وحساب الميل</span>
+            <span>أداة المماس</span>
           </button>
 
           {tangentEnabled && (
-            <button
-              type="button"
-              onClick={() => setTangentX(snapshot.xMin)}
-              className="px-2 py-1.5 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-lg whitespace-nowrap"
-            >
-              مماس عند البداية
-            </button>
+            <>
+              <button
+                type="button"
+                data-testid="toggle-manual-ruler-btn"
+                onClick={() => setRulerMode((m) => (m === 'auto' ? 'manual' : 'auto'))}
+                aria-pressed={rulerMode === 'manual'}
+                className={`px-2 py-1.5 text-[11px] font-semibold rounded-lg border whitespace-nowrap transition-colors ${
+                  rulerMode === 'manual'
+                    ? 'bg-sky-600 text-white border-sky-600'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
+                }`}
+              >
+                {rulerMode === 'manual' ? 'مسطرة التلميذ اليدوية ✓' : 'سحب مسطرة يدوياً'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRulerMode('auto');
+                  setTangentX(snapshot.xMin);
+                }}
+                className="px-2 py-1.5 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-lg whitespace-nowrap"
+              >
+                عند t = 0
+              </button>
+            </>
           )}
         </div>
 
         <span className="text-[11px] text-slate-500">
-          انقر على المنحنى لتحريك نقطة التماس
+          {rulerMode === 'manual'
+            ? 'اسحب النقطتين P₁ و P₂ لمحاذاة المماس'
+            : 'انقر أو اسحب على المنحنى لتحريك التماس'}
         </span>
       </div>
 
@@ -152,8 +309,11 @@ export function InteractiveChart({
       >
         <svg
           viewBox={`0 0 ${W} ${H}`}
-          className="w-full h-auto cursor-crosshair block"
-          onClick={handleSvgClick}
+          className="w-full h-auto cursor-crosshair block touch-none select-none"
+          onPointerDown={handleSvgPointerDown}
+          onPointerMove={handleSvgPointerMove}
+          onPointerUp={handleSvgPointerUp}
+          onPointerCancel={handleSvgPointerUp}
           role="img"
           aria-label={`منحنى ${activeYLabel} بدلالة ${activeXLabel}`}
         >
@@ -411,7 +571,7 @@ export function InteractiveChart({
           })}
 
           {/* Tangent Line Overlay */}
-          {tangent && (
+          {tangent && rulerMode === 'auto' && (
             <g>
               <line
                 x1={toSvgX(tangent.x1)}
@@ -446,11 +606,79 @@ export function InteractiveChart({
               <circle
                 cx={toSvgX(tangent.x0)}
                 cy={toSvgY(tangent.y0)}
-                r="5"
+                r="5.5"
                 fill="#ffffff"
                 stroke="#d97706"
-                strokeWidth="2"
+                strokeWidth="2.2"
               />
+            </g>
+          )}
+
+          {/* Student Draggable 2-Handle Manual Tangent Ruler */}
+          {tangentEnabled && rulerMode === 'manual' && (
+            <g data-testid="manual-tangent-ruler">
+              <line
+                x1={toSvgX(manualHandle1.x)}
+                y1={toSvgY(manualHandle1.y)}
+                x2={toSvgX(manualHandle2.x)}
+                y2={toSvgY(manualHandle1.y)}
+                stroke="#94a3b8"
+                strokeWidth="1.1"
+                strokeDasharray="3 2"
+              />
+              <line
+                x1={toSvgX(manualHandle2.x)}
+                y1={toSvgY(manualHandle1.y)}
+                x2={toSvgX(manualHandle2.x)}
+                y2={toSvgY(manualHandle2.y)}
+                stroke="#94a3b8"
+                strokeWidth="1.1"
+                strokeDasharray="3 2"
+              />
+              <line
+                x1={toSvgX(manualHandle1.x)}
+                y1={toSvgY(manualHandle1.y)}
+                x2={toSvgX(manualHandle2.x)}
+                y2={toSvgY(manualHandle2.y)}
+                stroke="#ea580c"
+                strokeWidth="2.4"
+              />
+              <circle
+                cx={toSvgX(manualHandle1.x)}
+                cy={toSvgY(manualHandle1.y)}
+                r="6"
+                fill="#ffffff"
+                stroke="#ea580c"
+                strokeWidth="2.4"
+              />
+              <text
+                x={toSvgX(manualHandle1.x)}
+                y={toSvgY(manualHandle1.y) - 9}
+                textAnchor="middle"
+                fill="#c2410c"
+                fontSize="8.5"
+                fontWeight="700"
+              >
+                P₁
+              </text>
+              <circle
+                cx={toSvgX(manualHandle2.x)}
+                cy={toSvgY(manualHandle2.y)}
+                r="6"
+                fill="#ffffff"
+                stroke="#0284c7"
+                strokeWidth="2.4"
+              />
+              <text
+                x={toSvgX(manualHandle2.x)}
+                y={toSvgY(manualHandle2.y) - 9}
+                textAnchor="middle"
+                fill="#0369a1"
+                fontSize="8.5"
+                fontWeight="700"
+              >
+                P₂
+              </text>
             </g>
           )}
 
@@ -493,18 +721,18 @@ export function InteractiveChart({
           <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
             <div className="rounded-lg bg-white border border-slate-200 px-2.5 py-1.5">
               <span className="block text-[11px] text-slate-500">
-                ميل المماس ({activeSlopeLabel})
+                {rulerMode === 'manual' ? `ميل مسطرتك (${activeSlopeLabel})` : `ميل المماس (${activeSlopeLabel})`}
               </span>
               <span
                 dir="ltr"
                 className="block font-mono tabular-nums text-sm font-bold text-amber-700 mt-0.5"
               >
-                {tangent.slope.toFixed(3)} {activeSlopeUnit}
+                {(rulerMode === 'manual' ? manualSlope : tangent.slope).toFixed(3)} {activeSlopeUnit}
               </span>
             </div>
             <div className="rounded-lg bg-white border border-slate-200 px-2.5 py-1.5">
               <span className="block text-[11px] text-slate-500">
-                {tangent.asymptoteInterceptX !== null
+                {(rulerMode === 'manual' ? manualInterceptX : tangent.asymptoteInterceptX) !== null
                   ? 'تقاطع المماس مع المقارب'
                   : 'إحداثية النقطة y(x₀)'}
               </span>
@@ -512,11 +740,78 @@ export function InteractiveChart({
                 dir="ltr"
                 className="block font-mono tabular-nums text-sm font-bold text-sky-700 mt-0.5"
               >
-                {tangent.asymptoteInterceptX !== null
-                  ? `${tangent.asymptoteInterceptX.toFixed(2)} ${activeXUnit}`
+                {(rulerMode === 'manual' ? manualInterceptX : tangent.asymptoteInterceptX) !== null
+                  ? `${((rulerMode === 'manual' ? manualInterceptX : tangent.asymptoteInterceptX) ?? 0).toFixed(2)} ${activeXUnit}`
                   : `${tangent.y0.toFixed(2)} ${activeYUnit}`}
               </span>
             </div>
+          </div>
+
+          {/* Student Graphical Extraction Verification (Slope dx/dt & t1/2 or tau) */}
+          <div
+            className="pt-2 border-t border-amber-200/80 flex flex-col gap-1.5"
+            data-testid="student-graphical-check"
+          >
+            <span className="text-[11px] font-bold text-amber-950">
+              مقارنة قراءتك البيانية مع القيمة النظرية الدقيقة:
+            </span>
+            <div className="grid grid-cols-2 gap-1.5">
+              <input
+                type="number"
+                step="any"
+                value={studentSlopeInput}
+                onChange={(e) => setStudentSlopeInput(e.target.value)}
+                placeholder={`ميل المماس (${activeSlopeUnit})`}
+                className="px-2 py-1 text-[11px] font-mono bg-white border border-slate-300 rounded text-slate-900"
+              />
+              <input
+                type="number"
+                step="any"
+                value={studentHalfInput}
+                onChange={(e) => setStudentHalfInput(e.target.value)}
+                placeholder={`t₁/₂ أو τ (${activeXUnit})`}
+                className="px-2 py-1 text-[11px] font-mono bg-white border border-slate-300 rounded text-slate-900"
+              />
+            </div>
+            <button
+              type="button"
+              data-testid="evaluate-graphical-reading-btn"
+              onClick={evaluateStudentReadings}
+              className="self-start px-2.5 py-1 text-[11px] font-bold rounded bg-amber-600 hover:bg-amber-500 text-white"
+            >
+              تقييم القراءة البيانية
+            </button>
+            {evalResult && (
+              <div
+                className={`flex items-start gap-1.5 rounded-md p-2 text-[11px] border ${
+                  evalResult.passed
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                    : 'bg-rose-50 border-rose-300 text-rose-900'
+                }`}
+              >
+                {evalResult.passed ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
+                )}
+                <div>
+                  {evalResult.slopeErrPct !== null && (
+                    <div>
+                      نسبة خطأ الميل:{' '}
+                      <strong dir="ltr">{evalResult.slopeErrPct.toFixed(1)}%</strong> (النظري:{' '}
+                      <span dir="ltr">{tangent.slope.toFixed(3)}</span>)
+                    </div>
+                  )}
+                  {evalResult.halfErrPct !== null && (
+                    <div>
+                      نسبة خطأ t₁/₂ أو τ:{' '}
+                      <strong dir="ltr">{evalResult.halfErrPct.toFixed(1)}%</strong> (النظري:{' '}
+                      <span dir="ltr">{theoreticalMarkerX.toFixed(2)} {activeXUnit}</span>)
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

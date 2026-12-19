@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import electricityLabUrl from '../../electricity_lab.glb?url';
+import {
+  createConfiguredGltfLoader,
+  disposeGlbScene,
+  tuneGlbGlassAndLiquidMaterial,
+} from './glbLoader';
 import {
   LabMaterialLibrary,
   disposeApparatusTree,
@@ -9,6 +15,20 @@ import {
   createRoundedBoxGeo,
 } from './detailedModels';
 import { ApparatusHandle } from './apparatusFactory';
+import { createUnit1BenchGlb } from './unit1BenchGlb';
+import {
+  createUnit3StudioGlbApparatus,
+  getStudioElectronicsCameraPresets,
+} from './unit3StudioGlbApparatus';
+import { ElectricalExpId } from '../physics/useElectricalSolver';
+
+const EXP_ORDER: ElectricalExpId[] = [
+  'exp_rc_lamps',
+  'exp_rc_micro',
+  'exp_rl_lamps',
+  'exp_rl_magnetic',
+  'exp_oscilloscope',
+];
 
 /**
  * Creates a live 3D Digital Oscilloscope screen that draws an authentic waveform trace
@@ -232,8 +252,23 @@ function createOscilloscopeScreen(width: number, height: number) {
  */
 export function createUnit3Apparatus(
   mats: LabMaterialLibrary,
+  maxAnisotropy: number,
+  onLoaded?: () => void,
 ): ApparatusHandle {
+  const outerGroup = new THREE.Group();
+  // Exact same shared dark-slate granite island workbench & wall room as Time Monitoring (`bench.glb`)
+  const benchGlb = createUnit1BenchGlb(mats, maxAnisotropy, onLoaded);
+  outerGroup.add(benchGlb.group);
+
   const group = new THREE.Group();
+  group.scale.setScalar(0.19);
+  group.position.set(0.0, 0.014, -0.02);
+  outerGroup.add(group);
+
+  const subHandles = new Map<ElectricalExpId, ApparatusHandle>();
+  let activeSubExp: ElectricalExpId | null = null;
+  const legacyCameraPos = new THREE.Vector3(0.0, 0.44, 0.98);
+  const legacyCameraTarget = new THREE.Vector3(0.0, 0.055, -0.02);
   const disposables: { dispose: () => void }[] = [];
   const track = <T extends { dispose: () => void }>(d: T): T => {
     disposables.push(d);
@@ -360,6 +395,9 @@ export function createUnit3Apparatus(
   leverHandle.rotation.x = Math.PI / 2;
   leverHandle.position.set(0, 0.06, -0.34);
   leverPivot.add(leverBlade, leverHandle);
+  leverPivot.traverse((c) => {
+    c.userData = { isElecSwitch: true };
+  });
   switchGroup.add(leverPivot);
   group.add(switchGroup);
 
@@ -618,7 +656,7 @@ export function createUnit3Apparatus(
   scopeGroup.add(bncPlug);
 
   const scopeScreen = createOscilloscopeScreen(1.2, 0.8);
-  scopeScreen.mesh.position.set(-0.14, 0.62, 0.515);
+  scopeScreen.mesh.position.set(-0.14, 0.62, 0.565);
   scopeGroup.add(scopeScreen.mesh);
   track(scopeScreen);
   group.add(scopeGroup);
@@ -638,25 +676,291 @@ export function createUnit3Apparatus(
   );
   group.add(scopeProbeCable);
 
+  let elecGlbRoot: THREE.Group | null = null;
+  let isDisposedElec = false;
+  const elecLoader = createConfiguredGltfLoader();
+  elecLoader.load(
+    electricityLabUrl,
+    (gltf) => {
+      if (isDisposedElec) {
+        disposeGlbScene(gltf.scene);
+        return;
+      }
+      elecGlbRoot = gltf.scene;
+      // Mount sculpted Blender 4mm Banana Jack sockets cleanly onto our breadboard coordinates
+      const jackGroup = new THREE.Group();
+      jackGroup.position.set(-0.32, -0.02, 0.25);
+      jackGroup.scale.set(1.06, 1.0, 1.06);
+      elecGlbRoot.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          const mat = obj.material as THREE.Material;
+          if (mat && mat.name === 'Borosilicate_Glass') {
+            tuneGlbGlassAndLiquidMaterial(mat, mats.isSoftwareGl, 'glass');
+          }
+          if (!obj.name.startsWith('Jack_') && obj.name !== 'Breadboard_Trace_Frame') {
+            obj.visible = false;
+          }
+        }
+      });
+      jackGroup.add(elecGlbRoot);
+      group.add(jackGroup);
+      onLoaded?.();
+    },
+    undefined,
+    () => {
+      // ignore load issues cleanly
+    },
+  );
+
+  // Interactive 4-Link Pin-to-Pin Snap Banana Jumper Wires on Breadboard
+  interface PinLinkSpec {
+    idx: number;
+    labelAr: string;
+    colorHex: number;
+    from: THREE.Vector3;
+    to: THREE.Vector3;
+  }
+  const pinSpecs: PinLinkSpec[] = [
+    {
+      idx: 0,
+      labelAr: 'سلك المولد + ↔ البادلة K',
+      colorHex: 0xef4444,
+      from: new THREE.Vector3(-1.42, 0.24, 0.65),
+      to: new THREE.Vector3(-1.18, 0.24, -0.25),
+    },
+    {
+      idx: 1,
+      labelAr: 'سلك البادلة K ↔ المقاومة R',
+      colorHex: 0x2563eb,
+      from: new THREE.Vector3(-0.98, 0.24, -0.45),
+      to: new THREE.Vector3(-0.92, 0.24, 0.92),
+    },
+    {
+      idx: 2,
+      labelAr: 'سلك المقاومة R ↔ المكثفة/الوشيعة',
+      colorHex: 0xf59e0b,
+      from: new THREE.Vector3(0.12, 0.24, 0.92),
+      to: new THREE.Vector3(0.82, 0.24, 0.85),
+    },
+    {
+      idx: 3,
+      labelAr: 'سلك الإغلاق ↔ القطب السالب E⁻',
+      colorHex: 0x10b981,
+      from: new THREE.Vector3(0.82, 0.24, -0.05),
+      to: new THREE.Vector3(-1.35, 0.24, -0.15),
+    },
+  ];
+
+  interface PinLinkVisual {
+    spec: PinLinkSpec;
+    wireMesh: THREE.Mesh;
+    plugMesh: THREE.Mesh;
+    socketRing: THREE.Mesh;
+    socketMat: THREE.MeshBasicMaterial;
+    plugBasePos: THREE.Vector3;
+  }
+
+  const pinVisuals: PinLinkVisual[] = [];
+  for (const ps of pinSpecs) {
+    const wMat = track(
+      new THREE.MeshStandardMaterial({
+        color: ps.colorHex,
+        roughness: 0.38,
+        metalness: 0.1,
+      }),
+    );
+    const mid = ps.from.clone().lerp(ps.to, 0.5);
+    mid.y += 0.34;
+    const wGeo = track(
+      new THREE.TubeGeometry(new THREE.CatmullRomCurve3([ps.from, mid, ps.to]), 18, 0.024, 8, false),
+    );
+    const wireMesh = new THREE.Mesh(wGeo, wMat);
+    wireMesh.userData = { pinLinkIdx: ps.idx };
+    group.add(wireMesh);
+
+    const plugGeo = track(new THREE.CylinderGeometry(0.055, 0.048, 0.18, 14));
+    const plugMesh = new THREE.Mesh(plugGeo, wMat);
+    const plugBasePos = ps.from.clone().add(new THREE.Vector3(0, 0.06, 0.18));
+    plugMesh.position.copy(plugBasePos);
+    plugMesh.userData = { isPinPlug: true, pinLinkIdx: ps.idx };
+    group.add(plugMesh);
+
+    const socketMat = track(
+      new THREE.MeshBasicMaterial({
+        color: ps.colorHex,
+        transparent: true,
+        opacity: 0.82,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const socketRing = new THREE.Mesh(
+      track(new THREE.RingGeometry(0.075, 0.125, 22)),
+      socketMat,
+    );
+    socketRing.rotation.x = -Math.PI / 2;
+    socketRing.position.set(ps.to.x, 0.16, ps.to.z);
+    group.add(socketRing);
+
+    pinVisuals.push({ spec: ps, wireMesh, plugMesh, socketRing, socketMat, plugBasePos });
+  }
+
+  // Dynamic live elastic jumper cord shown during Pin-to-Pin drag
+  const dragWireMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.3, emissive: 0x0284c7, emissiveIntensity: 0.3 }),
+  );
+  const dragWireMesh = new THREE.Mesh(
+    new THREE.TubeGeometry(
+      new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0.2, 0),
+        new THREE.Vector3(0, 0.4, 0),
+        new THREE.Vector3(0.5, 0.2, 0),
+      ]),
+      14,
+      0.025,
+      8,
+      false,
+    ),
+    dragWireMat,
+  );
+  dragWireMesh.visible = false;
+  group.add(dragWireMesh);
+  let activeDraggingPinIdx = -1;
+
   let chargePhase = 0;
   let lastGenEmfText = '';
   const tmpCarrierPt = new THREE.Vector3();
 
-  return {
-    group,
-    defaultCameraPos: new THREE.Vector3(1.95, 2.65, 5.25),
-    defaultCameraTarget: new THREE.Vector3(0.25, 0.65, 0.05),
+  const handleObj: ApparatusHandle = {
+    group: outerGroup,
+    defaultCameraPos: legacyCameraPos.clone(),
+    defaultCameraTarget: legacyCameraTarget.clone(),
     loupePos: new THREE.Vector3(0.82, 0.95, 1.85),
     loupeTarget: new THREE.Vector3(0.82, 0.62, 0.25),
+    getInteractiveCursor: (hitObj, vs) => {
+      const idx = Math.round(vs.unit3ExpIdx ?? 0);
+      if (idx >= 1 && idx <= EXP_ORDER.length) {
+        const sh = subHandles.get(EXP_ORDER[idx - 1]);
+        return sh?.getInteractiveCursor?.(hitObj, vs) ?? null;
+      }
+      if (hitObj.userData?.isElecSwitch) return 'pointer';
+      if (hitObj.userData?.isPinPlug) {
+        const pinIdx = hitObj.userData.pinLinkIdx as number;
+        const mask = Math.round(vs.wireMask ?? 15);
+        if ((mask & (1 << pinIdx)) === 0) return 'grab';
+      }
+      return null;
+    },
+    beginDrag: (hitObj, vs) => {
+      if (!hitObj.userData?.isPinPlug) return null;
+      const idx = hitObj.userData.pinLinkIdx as number;
+      const pv = pinVisuals[idx];
+      if (!pv) return null;
+      const mask = Math.round(vs.wireMask ?? 15);
+      if ((mask & (1 << idx)) !== 0) return null;
+
+      activeDraggingPinIdx = idx;
+      dragWireMat.color.setHex(pv.spec.colorHex);
+      dragWireMesh.visible = true;
+      return {
+        kind: 'wireCircuitLink',
+        sampleIndex: idx,
+        planeMode: 'horizontal',
+        targetPos: [pv.spec.to.x, pv.spec.to.y, pv.spec.to.z],
+        dropRadius: 0.36,
+        dropIndicatorScale: 4.0,
+        hintAr: `اسحب القابس الملوّن وأفلته في المقبس المقابل (${pv.spec.labelAr})`,
+        dropHintAr: `✓ أفلت الآن لتوصيل ${pv.spec.labelAr}`,
+        onMove: (pt) => {
+          const clampedX = Math.max(-2.1, Math.min(1.6, pt.x));
+          const clampedZ = Math.max(-1.1, Math.min(1.3, pt.z));
+          pv.plugMesh.position.set(clampedX, 0.34, clampedZ);
+          const mid = pv.spec.from.clone().lerp(pv.plugMesh.position, 0.5);
+          mid.y += 0.36;
+          dragWireMesh.geometry.dispose();
+          dragWireMesh.geometry = new THREE.TubeGeometry(
+            new THREE.CatmullRomCurve3([pv.spec.from, mid, pv.plugMesh.position.clone()]),
+            14,
+            0.024,
+            8,
+            false,
+          );
+        },
+        onEnd: () => {
+          activeDraggingPinIdx = -1;
+          dragWireMesh.visible = false;
+          pv.plugMesh.position.copy(pv.plugBasePos);
+        },
+      };
+    },
+    handleInteractiveClick: (hitObj, vs) => {
+      const idx = Math.round(vs.unit3ExpIdx ?? 0);
+      if (idx >= 1 && idx <= EXP_ORDER.length) {
+        const sh = subHandles.get(EXP_ORDER[idx - 1]);
+        return sh?.handleInteractiveClick?.(hitObj, vs) ?? null;
+      }
+      if (hitObj.userData?.isElecSwitch) {
+        return { action: 'toggleSwitchPos' };
+      }
+      if (hitObj.userData?.isPinPlug) {
+        const pinIdx = hitObj.userData.pinLinkIdx as number;
+        const mask = Math.round(vs.wireMask ?? 15);
+        if ((mask & (1 << pinIdx)) === 0) {
+          return { action: 'wireCircuitLink', index: pinIdx };
+        }
+      }
+      return null;
+    },
     update: (vs, elapsed) => {
+      const idx = Math.round(vs.unit3ExpIdx ?? 0);
+      const nextExp = idx >= 1 && idx <= EXP_ORDER.length ? EXP_ORDER[idx - 1] : null;
+      if (nextExp !== activeSubExp) {
+        activeSubExp = nextExp;
+        group.visible = nextExp === null;
+        if (nextExp) {
+          let sh = subHandles.get(nextExp);
+          if (!sh) {
+            sh = createUnit3StudioGlbApparatus(nextExp, mats, onLoaded);
+            subHandles.set(nextExp, sh);
+            outerGroup.add(sh.group);
+          }
+          for (const [k, h] of subHandles) {
+            h.group.visible = k === nextExp;
+          }
+          const cp = getStudioElectronicsCameraPresets(nextExp).defaultPreset;
+          handleObj.defaultCameraPos.set(...cp.pos);
+          handleObj.defaultCameraTarget.set(...cp.target);
+        } else {
+          for (const [, h] of subHandles) h.group.visible = false;
+          handleObj.defaultCameraPos.copy(legacyCameraPos);
+          handleObj.defaultCameraTarget.copy(legacyCameraTarget);
+        }
+      }
+      if (nextExp) {
+        const sh = subHandles.get(nextExp);
+        sh?.update(vs, elapsed);
+        return;
+      }
+      const wireMask = Math.round(vs.wireMask ?? 15);
+      const allWired = (wireMask & 15) === 15;
+      for (const pv of pinVisuals) {
+        const connected = (wireMask & (1 << pv.spec.idx)) !== 0;
+        pv.wireMesh.visible = connected;
+        pv.plugMesh.visible = !connected;
+        pv.socketRing.visible = !connected;
+        if (!connected && activeDraggingPinIdx !== pv.spec.idx) {
+          pv.plugMesh.position.copy(pv.plugBasePos);
+          pv.socketMat.opacity = 0.55 + 0.35 * Math.sin(elapsed * 5 + pv.spec.idx);
+        }
+      }
+
       const isRL = (vs.isRL ?? 0) > 0.5;
       const switchPos = Math.round(vs.switchPos ?? 1); // 1, 0, 2
-      const chargeRatio = Math.max(0, Math.min(1, vs.chargeRatio ?? 0));
-      const currentNorm = vs.currentNorm ?? 0;
-      const tProgress = vs.tProgress ?? 0;
+      const chargeRatio = allWired ? Math.max(0, Math.min(1, vs.chargeRatio ?? 0)) : 0;
+      const currentNorm = allWired ? (vs.currentNorm ?? 0) : 0;
+      const tProgress = allWired ? (vs.tProgress ?? 0) : 0;
       const emf = vs.emf ?? 12;
       const tauMs = vs.tauMs ?? 20;
-      const energyMj = vs.energyMj ?? 0;
+      const energyMj = allWired ? (vs.energyMj ?? 0) : 0;
       const activeCurveIdx = Math.round(vs.activeCurveIdx ?? 0);
 
       // Update Generator LCD only when displayed voltage changes
@@ -754,7 +1058,14 @@ export function createUnit3Apparatus(
       );
     },
     dispose: () => {
+      isDisposedElec = true;
+      for (const [, sh] of subHandles) sh.dispose();
+      subHandles.clear();
+      benchGlb.dispose();
+      if (elecGlbRoot) disposeGlbScene(elecGlbRoot);
+      dragWireMesh.geometry.dispose();
       disposeApparatusTree(group, disposables);
     },
   };
+  return handleObj;
 }

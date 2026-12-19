@@ -30,7 +30,11 @@ import {
   SkipForward,
   ThermometerSnowflake,
   ClipboardList,
+  Compass,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
+import { labAudio } from './utils/labAudio';
 import {
   CURRICULUM_TREE,
   LabMode,
@@ -67,7 +71,9 @@ import {
   BURETTE_ZERO_TOTAL_SEC,
   CUP_TO_FLASK_SEC,
   CUP_TO_ICE_SEC,
+  DISCARD_TO_SINK_SEC,
   SINGLE_DROP_SEC,
+  STARCH_ADD_SEC,
   computeIceCoolingState,
   computePipetteDistributionState,
 } from './physics/titrationAnimation';
@@ -88,6 +94,12 @@ import {
   getDefaultUnit3Params,
 } from './physics/unit3Electric';
 import {
+  ELECTRICAL_EXPERIMENTS_META,
+  ElectricalExpId,
+  Unit3ExperimentMode,
+  useElectricalSolver,
+} from './physics/useElectricalSolver';
+import {
   Unit4CurveKey,
   Unit4IndicatorKey,
   Unit4TitrationMode,
@@ -101,6 +113,13 @@ import {
   getDefaultUnit5Params,
 } from './physics/unit5Nuclear';
 import { LabViewport3D } from './components/LabViewport3D';
+import {
+  CorridorEnterPayload,
+  LabCorridor3D,
+  ROOM_DOORS,
+  RoomDoorSpec,
+} from './components/LabCorridor3D';
+import { LabRoom3D } from './components/LabRoom3D';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   ResultsPanel,
@@ -133,6 +152,7 @@ function getMergedDefaultParams(unitId: UnitId): Record<string, number> {
 }
 
 function getInitialRoute(): {
+  startInCorridor: boolean;
   unitId: UnitId;
   method: Unit1Method;
   unit2Sub: Unit2SubSim;
@@ -142,6 +162,7 @@ function getInitialRoute(): {
 } {
   if (typeof window === 'undefined') {
     return {
+      startInCorridor: true,
       unitId: '3as-u1-kinetics',
       method: 'titration',
       unit2Sub: 'vertical_fall',
@@ -153,12 +174,14 @@ function getInitialRoute(): {
   const search = new URLSearchParams(window.location.search);
   const unitParam = search.get('unit') as UnitId | null;
   const methodParam = search.get('method') as Unit1Method | null;
+  const viewParam = search.get('view');
   const subParam = search.get('sub') as Unit2SubSim | null;
   const u3Param = search.get('u3') as Unit3CircuitType | null;
   const u4Param = search.get('u4') as Unit4TitrationMode | null;
   const u5Param = search.get('u5') as Unit5DecayMode | null;
 
   return {
+    startInCorridor: !unitParam && !methodParam && viewParam !== 'lab',
     unitId: unitParam && unitParam in UNITS_MAP ? unitParam : '3as-u1-kinetics',
     method:
       methodParam === 'conductimetry' ||
@@ -180,6 +203,12 @@ function getInitialRoute(): {
 export default function App() {
   const initial = useMemo(() => getInitialRoute(), []);
 
+  const [viewMode, setViewMode] = useState<'corridor' | 'room' | 'lab'>(
+    initial.startInCorridor ? 'corridor' : 'lab',
+  );
+  const [activeRoom, setActiveRoom] = useState<RoomDoorSpec>(
+    () => ROOM_DOORS.find((d) => d.unitId === initial.unitId) ?? ROOM_DOORS[0],
+  );
   const [activeUnitId, setActiveUnitId] = useState<UnitId>(initial.unitId);
   const [params, setParams] = useState<Record<string, number>>(() =>
     getMergedDefaultParams(initial.unitId),
@@ -213,6 +242,16 @@ export default function App() {
   const [unit3CurveKey, setUnit3CurveKey] = useState<Unit3CurveKey>(
     initial.unit3Circuit === 'rl' ? 'i' : 'uMain',
   );
+  const [elecWireMask, setElecWireMask] = useState<number>(15);
+  const [unit3ExpMode, setUnit3ExpMode] = useState<Unit3ExperimentMode>('exp_rc_lamps');
+  const [elecIronCore, setElecIronCore] = useState<boolean>(true);
+  const [elecDiode, setElecDiode] = useState<boolean>(true);
+  const [scopeVDiv1, setScopeVDiv1] = useState<number>(5);
+  const [scopeVDiv2, setScopeVDiv2] = useState<number>(5);
+  const [scopeMsDiv, setScopeMsDiv] = useState<number>(20);
+  const [scopeInvCh2, setScopeInvCh2] = useState<boolean>(true);
+  const [scopeDual, setScopeDual] = useState<boolean>(true);
+  const [scopeHoldRun, setScopeHoldRun] = useState<boolean>(true);
 
   // Unit 4 Acid-Base pH Titration
   const [unit4Mode, setUnit4Mode] = useState<Unit4TitrationMode>(
@@ -222,6 +261,12 @@ export default function App() {
     initial.unit4Mode === 'base_by_acid' ? 'methyl_orange' : 'phenolphthalein',
   );
   const [unit4CurveKey, setUnit4CurveKey] = useState<Unit4CurveKey>('ph');
+  const [phCal, setPhCal] = useState<{
+    cal7: boolean;
+    cal4: boolean;
+    immersed: boolean;
+    calStep: 0 | 1 | 2;
+  }>({ cal7: false, cal4: false, immersed: true, calStep: 0 });
 
   // Unit 5 Nuclear Decay
   const [unit5Decay, setUnit5Decay] = useState<Unit5DecayMode>(
@@ -239,6 +284,7 @@ export default function App() {
   const [guidedStepIndex, setGuidedStepIndex] = useState<number>(0);
   const [loupeEnabled, setLoupeEnabled] = useState<boolean>(false);
   const [showLabels, setShowLabels] = useState<boolean>(false);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => labAudio.isEnabled());
   const [dockExpanded, setDockExpanded] = useState<boolean>(true);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [tpDrawerOpen, setTpDrawerOpen] = useState<boolean>(false);
@@ -396,6 +442,8 @@ export default function App() {
       Boolean(titrationWorkflow.sampleToIceAnim) ||
       titrationWorkflow.sampleInIceBath ||
       Boolean(titrationWorkflow.transferToFlaskAnim) ||
+      Boolean(titrationWorkflow.starchAddingAnim) ||
+      Boolean(titrationWorkflow.discardToSinkAnim) ||
       titrationWorkflow.sampleInFlask);
 
   useEffect(() => {
@@ -410,8 +458,8 @@ export default function App() {
         lastTickRef.current !== null ? (now - lastTickRef.current) / 1000 : 0.05;
       lastTickRef.current = now;
 
-      // Unit 1 takes ~28 real seconds at 1x speed so students can observe color progression and collect spaced samples
-      const realDurationAt1xSec = isUnit1 ? 28 : 10;
+      // Unit 1 takes ~45 real seconds at 1x speed so students can observe color progression and perform manual steps calmly
+      const realDurationAt1xSec = isUnit1 ? 45 : 10;
       const unitRate = activeMaxTime / realDurationAt1xSec;
       setSimTime((prev) => {
         const next = prev + dtSec * unitRate * speed;
@@ -439,27 +487,44 @@ export default function App() {
     unit1Method,
   ]);
 
-  // Continuous burette drip timer (3x slower pedagogical drip rate)
+  // Continuous burette drip timer (pauses cleanly near equivalence for starch paste addition)
   useEffect(() => {
     if (
       !isUnit1 ||
       unit1Method !== 'titration' ||
       !titrationWorkflow.continuousDrip ||
       !titrationWorkflow.sampleInFlask ||
-      titrationWorkflow.transferToFlaskAnim
+      titrationWorkflow.transferToFlaskAnim ||
+      titrationWorkflow.starchAddingAnim
     ) {
       return;
     }
 
     const dripTimer = window.setInterval(() => {
+      const trueVeMl = demoStateRef.current.trueVeMl;
+      const nearEqMl = trueVeMl > 0.25 ? +(trueVeMl * 0.82).toFixed(2) : 0;
+      labAudio.playDropClick(1.0);
       setTitrationWorkflow((prev) => {
         const nextVol = Math.min(50, +(prev.buretteVolumeAddedMl + 0.05).toFixed(2));
+        if (
+          !prev.starchAdded &&
+          nearEqMl > 0.15 &&
+          prev.buretteVolumeAddedMl < nearEqMl &&
+          nextVol >= nearEqMl
+        ) {
+          return {
+            ...prev,
+            buretteVolumeAddedMl: nearEqMl,
+            continuousDrip: false,
+            singleDropPulse: false,
+          };
+        }
         if (nextVol >= 50) {
           return { ...prev, buretteVolumeAddedMl: 50, continuousDrip: false };
         }
         return { ...prev, buretteVolumeAddedMl: nextVol };
       });
-    }, 130);
+    }, 210);
 
     return () => window.clearInterval(dripTimer);
   }, [
@@ -468,17 +533,50 @@ export default function App() {
     titrationWorkflow.continuousDrip,
     titrationWorkflow.sampleInFlask,
     titrationWorkflow.transferToFlaskAnim,
+    titrationWorkflow.starchAddingAnim,
   ]);
 
-  // 10 Hz lifecycle controller for Unit 1 3D animations (burette zeroing, pipette distribution, cup-to-ice, 2.5s cooling, cup-to-flask)
+  // If ice-bath quenching was bypassed/forgotten, the reaction continues inside the warm flask
+  useEffect(() => {
+    if (
+      !isUnit1 ||
+      unit1Method !== 'titration' ||
+      !titrationWorkflow.sampleInFlask ||
+      !titrationWorkflow.quenchBypassed
+    ) {
+      return;
+    }
+    const driftTimer = window.setInterval(() => {
+      setTitrationWorkflow((prev) => {
+        if (!prev.quenchBypassed || !prev.sampleInFlask) return prev;
+        return {
+          ...prev,
+          unquenchedElapsedMin: +(
+            (prev.unquenchedElapsedMin ?? 0) + 0.18
+          ).toFixed(2),
+        };
+      });
+    }, 300);
+    return () => window.clearInterval(driftTimer);
+  }, [
+    isUnit1,
+    unit1Method,
+    titrationWorkflow.sampleInFlask,
+    titrationWorkflow.quenchBypassed,
+  ]);
+
+  // 10 Hz lifecycle controller for Unit 1 3D animations (burette zeroing, pipette distribution, cup-to-ice, 2.5s cooling, cup-to-flask, starch dropper)
   const hasUnit1ActiveAnim =
     isUnit1 &&
     unit1Method === 'titration' &&
     (titrationWorkflow.buretteZeroingAnim ||
+      Boolean(titrationWorkflow.preMixReacting) ||
       Boolean(titrationWorkflow.pipetteDistributing) ||
       Boolean(titrationWorkflow.sampleToIceAnim) ||
       Boolean(titrationWorkflow.isCoolingInIceBath) ||
-      Boolean(titrationWorkflow.transferToFlaskAnim));
+      Boolean(titrationWorkflow.transferToFlaskAnim) ||
+      Boolean(titrationWorkflow.starchAddingAnim) ||
+      Boolean(titrationWorkflow.discardToSinkAnim));
 
   useEffect(() => {
     if (!hasUnit1ActiveAnim) return;
@@ -492,6 +590,17 @@ export default function App() {
         if (prev.buretteZeroingAnim && prev.buretteZeroStartEpochMs) {
           if ((now - prev.buretteZeroStartEpochMs) / 1000 >= BURETTE_ZERO_TOTAL_SEC) {
             next.buretteZeroingAnim = false;
+            changed = true;
+          }
+        }
+
+        if (prev.preMixReacting && prev.preMixStartEpochMs) {
+          if ((now - prev.preMixStartEpochMs) / 1000 >= 2.8) {
+            next.preMixReacting = false;
+            next.pouringIntoCupsAnim = true;
+            next.pipetteDistributing = true;
+            next.pipetteDistributedCount = 0;
+            next.pipetteStartEpochMs = now;
             changed = true;
           }
         }
@@ -546,6 +655,20 @@ export default function App() {
           }
         }
 
+        if (prev.starchAddingAnim && prev.starchAnimStartEpochMs) {
+          if ((now - prev.starchAnimStartEpochMs) / 1000 >= STARCH_ADD_SEC) {
+            next.starchAddingAnim = false;
+            changed = true;
+          }
+        }
+
+        if (prev.discardToSinkAnim && prev.discardToSinkStartEpochMs) {
+          if ((now - prev.discardToSinkStartEpochMs) / 1000 >= DISCARD_TO_SINK_SEC) {
+            next.discardToSinkAnim = false;
+            changed = true;
+          }
+        }
+
         return changed ? next : prev;
       });
     }, 95);
@@ -558,11 +681,13 @@ export default function App() {
     simTime: 0,
     workflow: INITIAL_TITRATION_WORKFLOW,
     trueVeMl: 0,
+    flaskHex: 0xe0f2fe,
   });
   demoStateRef.current = {
     simTime,
     workflow: titrationWorkflow,
     trueVeMl: unit1Snapshot?.currentSampleTrueVeMl ?? 0,
+    flaskHex: unit1Snapshot?.flaskColor.hex ?? 0xe0f2fe,
   };
 
   useEffect(() => {
@@ -578,13 +703,16 @@ export default function App() {
     const stepTimer = window.setInterval(() => {
       const { simTime: curT, workflow: wf, trueVeMl } = demoStateRef.current;
 
-      // Wait cleanly while any 3D transfer, pipette, or cooling animation is in progress
+      // Wait cleanly while any 3D transfer, pre-mix, pipette, cooling, or starch animation is in progress
       if (
         wf.buretteZeroingAnim ||
+        wf.preMixReacting ||
         wf.pipetteDistributing ||
         wf.sampleToIceAnim ||
         wf.isCoolingInIceBath ||
-        wf.transferToFlaskAnim
+        wf.transferToFlaskAnim ||
+        wf.starchAddingAnim ||
+        wf.discardToSinkAnim
       ) {
         return;
       }
@@ -601,14 +729,24 @@ export default function App() {
       }
 
       if (!wf.reactantsMixed) {
+        setSimTime(0);
         setTitrationWorkflow((prev) => ({
           ...prev,
+          titrationR1Added: true,
+          titrationR2Added: true,
           reactantsMixed: true,
-          pouringIntoCupsAnim: true,
-          pipetteDistributing: true,
+          preMixReacting: true,
+          preMixStartEpochMs: Date.now(),
+          pouringIntoCupsAnim: false,
+          pipetteDistributing: false,
           pipetteDistributedCount: 0,
-          pipetteStartEpochMs: Date.now(),
         }));
+        setIsPlaying(true);
+        return;
+      }
+
+      // Never pick or cool Sample 1 until all 10 cups have been distributed
+      if ((wf.pipetteDistributedCount ?? 0) < UNIT1_SAMPLE_COUNT) {
         return;
       }
 
@@ -662,29 +800,43 @@ export default function App() {
       }
 
       if (wf.sampleInFlask) {
-        if (trueVeMl > 0.1 && wf.buretteVolumeAddedMl < trueVeMl * 0.72) {
-          const stepMl = Math.max(0.35, +(trueVeMl * 0.36).toFixed(2));
+        const nearEqMl = trueVeMl > 0.2 ? +(trueVeMl * 0.8).toFixed(2) : 0;
+        if (nearEqMl > 0.1 && !wf.starchAdded && wf.buretteVolumeAddedMl < nearEqMl - 0.02) {
+          const stepMl = Math.max(0.25, +(nearEqMl * 0.34).toFixed(2));
+          const nextVol = Math.min(nearEqMl, +(wf.buretteVolumeAddedMl + stepMl).toFixed(2));
+          const reachedNearEq = nextVol >= nearEqMl - 0.02;
           setTitrationWorkflow((prev) => ({
             ...prev,
-            singleDropPulse: true,
-            buretteVolumeAddedMl: Math.min(
-              +(trueVeMl * 0.8).toFixed(2),
-              +(prev.buretteVolumeAddedMl + stepMl).toFixed(2),
-            ),
+            continuousDrip: false,
+            singleDropPulse: !reachedNearEq,
+            buretteVolumeAddedMl: nextVol,
           }));
           return;
         }
         if (trueVeMl > 0.1 && !wf.starchAdded) {
+          if (wf.singleDropPulse || wf.continuousDrip) {
+            // Visibly pause dripping before adding starch paste
+            setTitrationWorkflow((prev) => ({
+              ...prev,
+              continuousDrip: false,
+              singleDropPulse: false,
+            }));
+            return;
+          }
+          setLoupeEnabled(true);
           setTitrationWorkflow((prev) => ({
             ...prev,
+            continuousDrip: false,
             singleDropPulse: false,
             starchAdded: true,
+            starchAddingAnim: true,
+            starchAnimStartEpochMs: Date.now(),
           }));
           return;
         }
         if (trueVeMl > 0.05 && wf.buretteVolumeAddedMl < trueVeMl - 0.02) {
           const rem = trueVeMl - wf.buretteVolumeAddedMl;
-          const stepMl = rem <= 0.4 ? rem : Math.max(0.2, +(rem * 0.55).toFixed(2));
+          const stepMl = rem <= 0.3 ? rem : Math.max(0.15, +(rem * 0.42).toFixed(2));
           setTitrationWorkflow((prev) => ({
             ...prev,
             singleDropPulse: true,
@@ -712,6 +864,10 @@ export default function App() {
             continuousDrip: false,
             singleDropPulse: false,
             starchAdded: false,
+            starchAddingAnim: false,
+            discardColorHex: demoStateRef.current.flaskHex,
+            discardToSinkAnim: true,
+            discardToSinkStartEpochMs: Date.now(),
             recordedPoints: [
               ...filtered,
               {
@@ -727,7 +883,7 @@ export default function App() {
           };
         });
       }
-    }, 450);
+    }, 850);
 
     return () => window.clearInterval(stepTimer);
   }, [isPlaying, labMode, isUnit1, unit1Method]);
@@ -745,11 +901,87 @@ export default function App() {
     };
   }, []);
 
+  const unit3ExpIdx =
+    unit3ExpMode === 'legacy_rc_rl'
+      ? 0
+      : unit3ExpMode === 'exp_rc_lamps'
+        ? 1
+        : unit3ExpMode === 'exp_rc_micro'
+          ? 2
+          : unit3ExpMode === 'exp_rl_lamps'
+            ? 3
+            : unit3ExpMode === 'exp_rl_magnetic'
+              ? 4
+              : 5;
+
+  const activeElecExpId: ElectricalExpId =
+    unit3ExpMode === 'legacy_rc_rl' ? 'exp_oscilloscope' : unit3ExpMode;
+
+  const electricalSolverState = useElectricalSolver({
+    expId: activeElecExpId,
+    simTimeSec: (simTime / Math.max(1, unit3Snapshot?.maxSimTimeMs ?? 100)) * 0.25,
+    switchPos: unit3SwitchPos,
+    emf: params.u3_emf ?? 12,
+    R: params.u3_R ?? (unit3Circuit === 'rl' ? 100 : 200),
+    rCoil: params.u3_r ?? 10,
+    C_uF: activeElecExpId === 'exp_rc_lamps' ? Math.max(500, (params.u3_C ?? 100) * 35) : (params.u3_C ?? 100),
+    L_H: params.u3_L ?? 1.2,
+    ironCoreInserted: elecIronCore,
+    diodeConnected: elecDiode,
+    scopeCircuitMode: unit3Circuit,
+    vDivCh1: scopeVDiv1,
+    vDivCh2: scopeVDiv2,
+    msDiv: scopeMsDiv,
+    posY1: -1.5,
+    posY2: 1.5,
+    invCh2: scopeInvCh2,
+    dualMode: scopeDual,
+    holdRun: scopeHoldRun,
+  });
+
   const snapshot = useMemo(() => {
     if (unit1Snapshot) return unit1Snapshot;
     if (unit2Snapshot) return unit2Snapshot;
-    if (unit3Snapshot) return unit3Snapshot;
-    if (unit4Snapshot) return unit4Snapshot;
+    if (unit3Snapshot) {
+      return {
+        ...unit3Snapshot,
+        visualState: {
+          ...unit3Snapshot.visualState,
+          wireMask: elecWireMask,
+          unit3ExpIdx,
+          simTimeSec: electricalSolverState.tSec,
+          cVal: activeElecExpId === 'exp_rc_lamps' ? Math.max(500, (params.u3_C ?? 100) * 35) : (params.u3_C ?? 100),
+          lVal: params.u3_L ?? 1.2,
+          rIntVal: params.u3_r ?? 10,
+          ironCoreInserted: elecIronCore ? 1 : 0,
+          diodeConnected: elecDiode ? 1 : 0,
+          vDivCh1: scopeVDiv1,
+          vDivCh2: scopeVDiv2,
+          msDiv: scopeMsDiv,
+          invCh2: scopeInvCh2 ? 1 : 0,
+          dualMode: scopeDual ? 1 : 0,
+          holdRun: scopeHoldRun ? 1 : 0,
+        },
+      };
+    }
+    if (unit4Snapshot) {
+      return {
+        ...unit4Snapshot,
+        visualState: {
+          ...unit4Snapshot.visualState,
+          phCal7Done: phCal.cal7 ? 1 : 0,
+          phCal4Done: phCal.cal4 ? 1 : 0,
+          phProbeImmersed: phCal.immersed ? 1 : 0,
+          phCalStep: phCal.calStep,
+          indicatorIdx:
+            unit4Indicator === 'bbt'
+              ? 0
+              : unit4Indicator === 'phenolphthalein'
+                ? 1
+                : 2,
+        },
+      };
+    }
     if (unit5Snapshot) return unit5Snapshot;
     return computeSimulation(activeUnitId, params, simTime, precisionTier);
   }, [
@@ -758,10 +990,57 @@ export default function App() {
     unit3Snapshot,
     unit4Snapshot,
     unit5Snapshot,
+    elecWireMask,
+    unit3ExpIdx,
+    activeElecExpId,
+    electricalSolverState,
+    elecIronCore,
+    elecDiode,
+    scopeVDiv1,
+    scopeVDiv2,
+    scopeMsDiv,
+    scopeInvCh2,
+    scopeDual,
+    scopeHoldRun,
+    phCal,
+    unit4Indicator,
     activeUnitId,
     params,
     simTime,
     precisionTier,
+  ]);
+
+  // Procedural Web Audio loops for magnetic stirrer hum and H2 gas bubble fizz
+  useEffect(() => {
+    if (!soundEnabled || viewMode !== 'lab' || !isUnit1) {
+      labAudio.stopLoops();
+      return () => labAudio.stopLoops();
+    }
+    const stirringActive =
+      (unit1Method === 'titration' && titrationWorkflow.sampleInFlask) ||
+      (unit1Method === 'conductimetry' && isPlaying) ||
+      (unit1Method === 'pressure' && isPlaying);
+    labAudio.setStirrerHum(stirringActive, speed);
+
+    const bubblingActive =
+      (unit1Method === 'pressure' || unit1Method === 'gas_volume') &&
+      isPlaying &&
+      (snapshot.visualState.bubbleIntensity ?? 0) > 0.05;
+    labAudio.setFizzBubbles(
+      bubblingActive,
+      snapshot.visualState.bubbleIntensity ?? 0,
+    );
+
+    return () => labAudio.stopLoops();
+  }, [
+    soundEnabled,
+    viewMode,
+    isUnit1,
+    unit1Method,
+    isPlaying,
+    speed,
+    titrationWorkflow.sampleInFlask,
+    snapshot.visualState.bubbleIntensity,
   ]);
 
   const applyTpPreset = (tp: TpCardSpec) => {
@@ -914,7 +1193,7 @@ export default function App() {
         setTitrationWorkflow(INITIAL_TITRATION_WORKFLOW);
       }
       setIsPlaying(true);
-      setSpeed(5);
+      setSpeed(isUnit1 ? 2 : 5);
     } else if (nextMode === 'guided') {
       setGuidedStepIndex(0);
       setIsPlaying(false);
@@ -957,7 +1236,7 @@ export default function App() {
     !isUnit1 ||
     labMode === 'demo' ||
     (unit1Method === 'titration'
-      ? titrationWorkflow.reactantsMixed && !titrationWorkflow.pipetteDistributing
+      ? titrationWorkflow.reactantsMixed
       : unit1Method === 'conductimetry'
         ? Boolean(titrationWorkflow.conductReactionStarted)
         : unit1Method === 'pressure'
@@ -993,6 +1272,62 @@ export default function App() {
             continuousDrip: false,
           }));
         },
+        onTitrationAddR1: () => {
+          let shouldStartMixing = false;
+          setTitrationWorkflow((prev) => {
+            const nextR1 = true;
+            const bothReady = nextR1 && Boolean(prev.titrationR2Added);
+            shouldStartMixing = bothReady && !prev.reactantsMixed;
+            if (shouldStartMixing) {
+              return {
+                ...prev,
+                titrationR1Added: true,
+                titrationR2Added: true,
+                buretteFilledAndZeroed: true,
+                buretteZeroingAnim: false,
+                reactantsMixed: true,
+                preMixReacting: true,
+                preMixStartEpochMs: Date.now(),
+                pouringIntoCupsAnim: false,
+                pipetteDistributing: false,
+                pipetteDistributedCount: 0,
+              };
+            }
+            return { ...prev, titrationR1Added: true };
+          });
+          if (shouldStartMixing) {
+            setSimTime(0);
+            setIsPlaying(true);
+          }
+        },
+        onTitrationAddR2: () => {
+          let shouldStartMixing = false;
+          setTitrationWorkflow((prev) => {
+            const nextR2 = true;
+            const bothReady = Boolean(prev.titrationR1Added) && nextR2;
+            shouldStartMixing = bothReady && !prev.reactantsMixed;
+            if (shouldStartMixing) {
+              return {
+                ...prev,
+                titrationR1Added: true,
+                titrationR2Added: true,
+                buretteFilledAndZeroed: true,
+                buretteZeroingAnim: false,
+                reactantsMixed: true,
+                preMixReacting: true,
+                preMixStartEpochMs: Date.now(),
+                pouringIntoCupsAnim: false,
+                pipetteDistributing: false,
+                pipetteDistributedCount: 0,
+              };
+            }
+            return { ...prev, titrationR2Added: true };
+          });
+          if (shouldStartMixing) {
+            setSimTime(0);
+            setIsPlaying(true);
+          }
+        },
         onMixAndStart: () => {
           if (pourTimerRef.current !== null) {
             window.clearTimeout(pourTimerRef.current);
@@ -1000,19 +1335,23 @@ export default function App() {
           setSimTime(0);
           setTitrationWorkflow((prev) => ({
             ...prev,
+            titrationR1Added: true,
+            titrationR2Added: true,
             buretteFilledAndZeroed: true,
             buretteZeroingAnim: false,
             reactantsMixed: true,
-            pouringIntoCupsAnim: true,
-            pipetteDistributing: true,
+            preMixReacting: true,
+            preMixStartEpochMs: Date.now(),
+            pouringIntoCupsAnim: false,
+            pipetteDistributing: false,
             pipetteDistributedCount: 0,
-            pipetteStartEpochMs: Date.now(),
           }));
           setIsPlaying(true);
         },
         onSkipDistribution: () => {
           setTitrationWorkflow((prev) => ({
             ...prev,
+            preMixReacting: false,
             pipetteDistributing: false,
             pouringIntoCupsAnim: false,
             pipetteDistributedCount: UNIT1_SAMPLE_COUNT,
@@ -1022,7 +1361,9 @@ export default function App() {
         onSampleToIceBath: (requestedIdx?: number) => {
           if (
             !titrationWorkflow.reactantsMixed ||
+            titrationWorkflow.preMixReacting ||
             titrationWorkflow.pipetteDistributing ||
+            (titrationWorkflow.pipetteDistributedCount ?? 0) < UNIT1_SAMPLE_COUNT ||
             titrationWorkflow.sampleToIceAnim ||
             titrationWorkflow.isCoolingInIceBath ||
             titrationWorkflow.transferToFlaskAnim ||
@@ -1079,6 +1420,8 @@ export default function App() {
           setTitrationWorkflow((prev) => ({
             ...prev,
             sampleInFlask: true,
+            quenchBypassed: false,
+            unquenchedElapsedMin: 0,
             transferToFlaskAnim: true,
             transferToFlaskStartEpochMs: Date.now(),
             buretteVolumeAddedMl: 0,
@@ -1086,7 +1429,38 @@ export default function App() {
             continuousDrip: false,
           }));
         },
+        onBypassQuenchAndTransfer: () => {
+          setTitrationWorkflow((prev) => ({
+            ...prev,
+            isCoolingInIceBath: false,
+            sampleInIceBath: true,
+            sampleInFlask: true,
+            quenchBypassed: true,
+            unquenchedElapsedMin: 0,
+            transferToFlaskAnim: true,
+            transferToFlaskStartEpochMs: Date.now(),
+            buretteVolumeAddedMl: 0,
+            starchAdded: false,
+            continuousDrip: false,
+          }));
+        },
+        onRetryCurrentSample: () => {
+          setTitrationWorkflow((prev) => ({
+            ...prev,
+            buretteVolumeAddedMl: 0,
+            continuousDrip: false,
+            singleDropPulse: false,
+            starchAdded: false,
+          }));
+        },
+        onToggleStopperLoose: () => {
+          setTitrationWorkflow((prev) => ({
+            ...prev,
+            gasStopperLoose: !prev.gasStopperLoose,
+          }));
+        },
         onToggleContinuousDrip: () => {
+          if (titrationWorkflow.starchAddingAnim) return;
           const turningOn = !titrationWorkflow.continuousDrip;
           setTitrationWorkflow((prev) => ({
             ...prev,
@@ -1097,19 +1471,28 @@ export default function App() {
           }
         },
         onAddDrop: (deltaMl: number) => {
+          if (titrationWorkflow.starchAddingAnim) return;
+          labAudio.playDropClick(deltaMl <= 0.06 ? 1.18 : 0.92);
           if (singleDropTimerRef.current !== null) {
             window.clearTimeout(singleDropTimerRef.current);
           }
           setLoupeEnabled(true);
-          setTitrationWorkflow((prev) => ({
-            ...prev,
-            continuousDrip: false,
-            singleDropPulse: true,
-            buretteVolumeAddedMl: Math.min(
-              50,
-              +(prev.buretteVolumeAddedMl + deltaMl).toFixed(2),
-            ),
-          }));
+          const trueVeMl = demoStateRef.current.trueVeMl;
+          const nearEqMl = trueVeMl > 0.25 ? +(trueVeMl * 0.82).toFixed(2) : 0;
+          setTitrationWorkflow((prev) => {
+            const rawNext = Math.min(50, +(prev.buretteVolumeAddedMl + deltaMl).toFixed(2));
+            const shouldPauseForStarch =
+              !prev.starchAdded &&
+              nearEqMl > 0.15 &&
+              prev.buretteVolumeAddedMl < nearEqMl &&
+              rawNext >= nearEqMl;
+            return {
+              ...prev,
+              continuousDrip: false,
+              singleDropPulse: !shouldPauseForStarch,
+              buretteVolumeAddedMl: shouldPauseForStarch ? nearEqMl : rawNext,
+            };
+          });
           singleDropTimerRef.current = window.setTimeout(() => {
             setTitrationWorkflow((prev) => ({
               ...prev,
@@ -1118,15 +1501,21 @@ export default function App() {
           }, SINGLE_DROP_SEC * 1000);
         },
         onAddStarch: () => {
+          setLoupeEnabled(true);
+          labAudio.playDropClick(0.82);
           setTitrationWorkflow((prev) => ({
             ...prev,
+            continuousDrip: false,
             starchAdded: true,
+            starchAddingAnim: true,
+            starchAnimStartEpochMs: Date.now(),
           }));
         },
         onRecordEquivalence: () => {
           const veRec = titrationWorkflow.buretteVolumeAddedMl;
           const { nI2SampleMmol, xMmol, i2ConcMmolL } =
             computeTitrationMetricsFromVe(veRec);
+          labAudio.playStopwatchBeep();
 
           setTitrationWorkflow((prev) => {
             const idx = prev.activeSampleIndex ?? prev.recordedPoints.length;
@@ -1138,10 +1527,15 @@ export default function App() {
               activeSampleIndex: null,
               sampleInIceBath: false,
               sampleInFlask: false,
+              quenchBypassed: false,
+              unquenchedElapsedMin: 0,
               buretteVolumeAddedMl: 0,
               continuousDrip: false,
               singleDropPulse: false,
               starchAdded: false,
+              discardColorHex: demoStateRef.current.flaskHex,
+              discardToSinkAnim: true,
+              discardToSinkStartEpochMs: Date.now(),
               recordedPoints: [
                 ...filtered,
                 {
@@ -1180,28 +1574,66 @@ export default function App() {
             conductProbeRinsed: true,
           }));
         },
+        onConductAddSolvent: () => {
+          setTitrationWorkflow((prev) => ({
+            ...prev,
+            conductSolventAdded: true,
+          }));
+        },
         onConductImmerseProbe: () => {
           setTitrationWorkflow((prev) => ({
             ...prev,
+            conductProbeRinsed: true,
+            conductSolventAdded: true,
             conductProbeImmersed: true,
           }));
         },
         onConductStartReaction: () => {
           setTitrationWorkflow((prev) => ({
             ...prev,
+            conductSolventAdded: true,
+            conductProbeRinsed: true,
+            conductProbeImmersed: true,
             conductReactionStarted: true,
           }));
           setIsPlaying(true);
         },
+        onPressureAddAcid: () => {
+          setTitrationWorkflow((prev) => {
+            const nextAcid = true;
+            const bothReady = nextAcid && Boolean(prev.pressureMgAdded);
+            return {
+              ...prev,
+              pressureAcidAdded: true,
+              pressureReactantsAdded: prev.pressureReactantsAdded || bothReady,
+            };
+          });
+        },
+        onPressureAddMg: () => {
+          setTitrationWorkflow((prev) => {
+            const nextMg = true;
+            const bothReady = Boolean(prev.pressureAcidAdded) && nextMg;
+            return {
+              ...prev,
+              pressureMgAdded: true,
+              pressureReactantsAdded: prev.pressureReactantsAdded || bothReady,
+            };
+          });
+        },
         onPressureAddReactants: () => {
           setTitrationWorkflow((prev) => ({
             ...prev,
+            pressureAcidAdded: true,
+            pressureMgAdded: true,
             pressureReactantsAdded: true,
           }));
         },
         onPressureSealAndStart: () => {
           setTitrationWorkflow((prev) => ({
             ...prev,
+            pressureAcidAdded: true,
+            pressureMgAdded: true,
+            pressureReactantsAdded: true,
             pressureSealedAndStarted: true,
           }));
           setIsPlaying(true);
@@ -1212,9 +1644,24 @@ export default function App() {
             gasCylFilledZeroed: true,
           }));
         },
+        onGasAddAcid: () => {
+          setTitrationWorkflow((prev) => ({
+            ...prev,
+            gasAcidAdded: true,
+          }));
+        },
+        onGasAddMg: () => {
+          setTitrationWorkflow((prev) => ({
+            ...prev,
+            gasMgAdded: true,
+          }));
+        },
         onGasSealAndStart: () => {
           setTitrationWorkflow((prev) => ({
             ...prev,
+            gasCylFilledZeroed: true,
+            gasAcidAdded: true,
+            gasMgAdded: true,
             gasSealedAndStarted: true,
           }));
           setIsPlaying(true);
@@ -1265,6 +1712,8 @@ export default function App() {
           curveKey: unit3CurveKey,
           onCurveChange: setUnit3CurveKey,
           snapshot: unit3Snapshot,
+          wireMask: elecWireMask,
+          onChangeWireMask: setElecWireMask,
         }
       : undefined;
 
@@ -1285,6 +1734,18 @@ export default function App() {
           curveKey: unit4CurveKey,
           onCurveChange: setUnit4CurveKey,
           snapshot: unit4Snapshot,
+          phCal,
+          onPhCalAction: (step) => {
+            if (step === 'cal7') {
+              setPhCal((p) => ({ ...p, cal7: true, calStep: 1, immersed: false }));
+            } else if (step === 'cal4') {
+              setPhCal((p) => ({ ...p, cal7: true, cal4: true, calStep: 2, immersed: false }));
+            } else if (step === 'immerse') {
+              setPhCal((p) => ({ ...p, calStep: 0, immersed: true }));
+            } else {
+              setPhCal({ cal7: false, cal4: false, immersed: false, calStep: 0 });
+            }
+          },
         }
       : undefined;
 
@@ -1335,7 +1796,7 @@ export default function App() {
     : isUnit2
       ? `u2-${unit2SubSim}`
       : isUnit3
-        ? `u3-${unit3Circuit}`
+        ? `u3-${unit3Circuit}-${unit3ExpMode}`
         : isUnit4
           ? `u4-${unit4Mode}`
           : isUnit5
@@ -1366,20 +1827,24 @@ export default function App() {
     if (titrationWorkflow.buretteZeroingAnim) return 'zeroing';
     if (!titrationWorkflow.buretteFilledAndZeroed) return 'zero';
     if (!titrationWorkflow.reactantsMixed) return 'mix';
+    if (titrationWorkflow.preMixReacting) return 'pre_mixing';
     if (titrationWorkflow.pipetteDistributing) return 'distributing';
     if (titrationWorkflow.sampleToIceAnim) return 'moving_to_ice';
     if (titrationWorkflow.sampleInIceBath && !titrationWorkflow.sampleInFlask) {
       return titrationWorkflow.isCoolingInIceBath ? 'cooling' : 'transfer';
     }
     if (titrationWorkflow.transferToFlaskAnim) return 'pouring_to_flask';
+    if (titrationWorkflow.discardToSinkAnim) return 'discarding_to_sink';
     if (titrationWorkflow.sampleInFlask) {
+      if (titrationWorkflow.starchAddingAnim) return 'adding_starch';
       const ve = unit1Snapshot?.currentSampleTrueVeMl ?? 0;
       const vb = titrationWorkflow.buretteVolumeAddedMl;
       const reachedEq = ve <= 0.05 || vb >= ve - 0.05;
       if (reachedEq) return 'record';
       if (
         !titrationWorkflow.starchAdded &&
-        (unit1Snapshot?.flaskColor.starchRecommended || vb >= ve * 0.65)
+        ((ve > 0.25 && vb >= ve * 0.78) ||
+          (vb > 0.05 && Boolean(unit1Snapshot?.flaskColor.starchRecommended)))
       ) {
         return 'starch';
       }
@@ -1387,6 +1852,72 @@ export default function App() {
     }
     return 'ice';
   }, [isUnit1, unit1Method, titrationWorkflow, unit1Snapshot]);
+
+  const handleEnterFromCorridor = (payload: CorridorEnterPayload) => {
+    handleSelectUnit(payload.unitId);
+    const ch = payload.choice;
+    if (ch?.unit1Method) {
+      handleUnit1MethodChange(ch.unit1Method);
+    }
+    if (ch?.unit2Sub) {
+      setUnit2SubSim(ch.unit2Sub);
+      setUnit2CurveKey(getDefaultCurveForUnit2SubSim(ch.unit2Sub));
+    }
+    if (ch?.unit3Circuit) {
+      setUnit3Circuit(ch.unit3Circuit);
+      setUnit3CurveKey(ch.unit3Circuit === 'rl' ? 'i' : 'uMain');
+    }
+    if (ch?.unit3ExpId) {
+      setUnit3ExpMode(ch.unit3ExpId);
+    }
+    if (ch?.unit4Mode) {
+      setUnit4Mode(ch.unit4Mode);
+      setUnit4Indicator(
+        ch.unit4Mode === 'base_by_acid' ? 'methyl_orange' : 'phenolphthalein',
+      );
+    }
+    if (ch?.unit5Decay) {
+      setUnit5Decay(ch.unit5Decay);
+    }
+    setViewMode('lab');
+  };
+
+  if (viewMode === 'corridor') {
+    return (
+      <ErrorBoundary fallbackTitle="تعذر تشغيل رواق المخابر ثلاثي الأبعاد">
+        <LabCorridor3D
+          activeUnitId={activeUnitId}
+          onEnterRoom={(room) => {
+            handleSelectUnit(room.unitId);
+            setActiveRoom(room);
+            setViewMode('room');
+          }}
+          onCloseToLab={() => setViewMode('lab')}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  if (viewMode === 'room') {
+    return (
+      <ErrorBoundary fallbackTitle="تعذر تشغيل قاعة المخبر ثلاثية الأبعاد">
+        <LabRoom3D
+          room={activeRoom}
+          roomParams={params}
+          onChangeRoomParam={(k, v) => setParams((prev) => ({ ...prev, [k]: v }))}
+          recordedTitrationPoints={titrationWorkflow.recordedPoints}
+          activeUnit1Method={unit1Method}
+          onSelectBench={(choice) =>
+            handleEnterFromCorridor({
+              unitId: activeRoom.unitId,
+              choice,
+            })
+          }
+          onBackToCorridor={() => setViewMode('corridor')}
+        />
+      </ErrorBoundary>
+    );
+  }
 
   return (
     <div
@@ -1399,8 +1930,37 @@ export default function App() {
       <header className="h-12 shrink-0 z-30 bg-white border-b-[1.5px] border-[#64748b] px-3 sm:px-4 flex items-center justify-between gap-2">
         {/* Title + Level, Stream, Experiment & TP Dropdowns */}
         <div className="flex items-center gap-2 min-w-0">
-          <h1 className="text-sm font-extrabold tracking-tight text-[#0f172a] whitespace-nowrap shrink-0">
-            المختبر الافتراضي للعلوم الفيزيائية
+          <button
+            type="button"
+            data-testid="back-to-corridor-btn"
+            onClick={() => {
+              setIsPlaying(false);
+              setViewMode('corridor');
+            }}
+            className="inline-flex items-center gap-1 h-8 px-2.5 text-xs font-bold rounded-lg bg-slate-900 hover:bg-slate-800 text-sky-300 border border-slate-700 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Compass className="w-3.5 h-3.5 shrink-0" />
+            <span>الرواق 3D</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="back-to-room-btn"
+            onClick={() => {
+              setIsPlaying(false);
+              const matchedRoom =
+                ROOM_DOORS.find((d) => d.unitId === activeUnitId) ?? activeRoom;
+              setActiveRoom(matchedRoom);
+              setViewMode('room');
+            }}
+            className="inline-flex items-center gap-1 h-8 px-2.5 text-xs font-bold rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-400 transition-colors whitespace-nowrap shrink-0"
+          >
+            <FlaskConical className="w-3.5 h-3.5 shrink-0 text-sky-600" />
+            <span>طاولات المخبر</span>
+          </button>
+
+          <h1 className="hidden lg:block text-sm font-extrabold tracking-tight text-[#0f172a] whitespace-nowrap shrink-0">
+            المختبر الافتراضي
           </h1>
 
           <div className="hidden sm:flex items-center gap-1.5 min-w-0">
@@ -1511,6 +2071,31 @@ export default function App() {
 
           <button
             type="button"
+            data-testid="toggle-sound-btn"
+            onClick={() => {
+              const next = !soundEnabled;
+              labAudio.setEnabled(next);
+              setSoundEnabled(next);
+              if (next) labAudio.playBalanceBeep(true);
+            }}
+            aria-pressed={soundEnabled}
+            title={soundEnabled ? 'كتم المؤثرات الصوتية' : 'تشغيل المؤثرات الصوتية'}
+            className={`inline-flex items-center gap-1 h-8 px-2 text-xs rounded-lg border-[1.5px] transition-colors whitespace-nowrap ${
+              soundEnabled
+                ? 'bg-[#0284c7] text-white border-[#0284c7] font-bold shadow-sm'
+                : 'bg-white text-[#0f172a] border-[#64748b] hover:bg-[#e2e8f0] font-semibold'
+            }`}
+          >
+            {soundEnabled ? (
+              <Volume2 className="w-3.5 h-3.5 shrink-0 text-white" />
+            ) : (
+              <VolumeX className="w-3.5 h-3.5 shrink-0 text-slate-600" />
+            )}
+            <span className="hidden xl:inline">{soundEnabled ? 'الصوت' : 'كتم'}</span>
+          </button>
+
+          <button
+            type="button"
             data-testid="toggle-guided-btn"
             onClick={() =>
               handleModeChange(labMode === 'guided' ? 'pro' : 'guided')
@@ -1586,7 +2171,9 @@ export default function App() {
                   Boolean(titrationWorkflow.sampleToIceAnim) ||
                   Boolean(titrationWorkflow.isCoolingInIceBath) ||
                   Boolean(titrationWorkflow.transferToFlaskAnim) ||
+                  Boolean(titrationWorkflow.starchAddingAnim) ||
                   Boolean(titrationWorkflow.pouringIntoCupsAnim) ||
+                  Boolean(titrationWorkflow.discardToSinkAnim) ||
                   Boolean(titrationWorkflow.singleDropPulse)))
             }
             loupeEnabled={loupeEnabled}
@@ -1596,6 +2183,80 @@ export default function App() {
             loupeVolumeMl={loupeVolumeMl}
             onToggleLoupe={() => setLoupeEnabled((v) => !v)}
             onSelectSampleCup={unit1Actions?.onSampleToIceBath}
+            onSceneDragAction={(action, index) => {
+              if (action === 'setLaserAngle' && typeof index === 'number') {
+                setParams((prev) => ({ ...prev, i1Deg: index }));
+                return;
+              }
+              if (action === 'setSpringCompression' && typeof index === 'number') {
+                setParams((prev) => ({ ...prev, x0: index }));
+                setSimTime(0);
+                setIsPlaying(false);
+                return;
+              }
+              if (action === 'wireCircuitLink' && typeof index === 'number') {
+                setElecWireMask((m) => m | (1 << index));
+                return;
+              }
+              if (action === 'toggleSwitchPos') {
+                setUnit3SwitchPos((p) => (p === 1 ? 2 : p === 2 ? 0 : 1));
+                setSimTime(0);
+                return;
+              }
+              if (action === 'calProbePh7') {
+                setPhCal((p) => ({ ...p, cal7: true, calStep: 1, immersed: false }));
+                return;
+              }
+              if (action === 'calProbePh4') {
+                setPhCal((p) => ({ ...p, cal7: true, cal4: true, calStep: 2, immersed: false }));
+                return;
+              }
+              if (action === 'immersePhProbe') {
+                setPhCal((p) => ({ ...p, calStep: 0, immersed: true }));
+                return;
+              }
+              if (action === 'applyPhIndicator' && typeof index === 'number') {
+                const map: Unit4IndicatorKey[] = ['bbt', 'phenolphthalein', 'methyl_orange'];
+                if (map[index]) setUnit4Indicator(map[index]);
+                return;
+              }
+              if (action === 'togglePhDrip') {
+                setIsPlaying((v) => !v);
+                return;
+              }
+
+              if (!unit1Actions) return;
+              if (action === 'mixTitrationR1') unit1Actions.onTitrationAddR1?.();
+              else if (action === 'mixTitrationR2') unit1Actions.onTitrationAddR2?.();
+              else if (action === 'sampleToIce') unit1Actions.onSampleToIceBath(index);
+              else if (action === 'iceToFlask') unit1Actions.onTransferToFlask();
+              else if (action === 'addStarch') unit1Actions.onAddStarch();
+              else if (action === 'toggleDrip') {
+                if (!titrationWorkflow.buretteFilledAndZeroed) {
+                  unit1Actions.onZeroBurette();
+                } else if (titrationWorkflow.sampleInFlask) {
+                  unit1Actions.onToggleContinuousDrip();
+                }
+              } else if (action === 'mixConductSolvent') {
+                unit1Actions.onConductAddSolvent?.();
+              } else if (action === 'mixConductReactant') {
+                unit1Actions.onConductStartReaction();
+              } else if (action === 'immerseProbe') {
+                unit1Actions.onConductImmerseProbe();
+              } else if (action === 'addPressureAcid') {
+                unit1Actions.onPressureAddAcid?.();
+              } else if (action === 'addPressureMg') {
+                unit1Actions.onPressureAddMg?.();
+              } else if (action === 'sealPressure') {
+                unit1Actions.onPressureSealAndStart();
+              } else if (action === 'addGasAcid') {
+                unit1Actions.onGasAddAcid?.();
+              } else if (action === 'addGasMg') {
+                unit1Actions.onGasAddMg?.();
+              } else if (action === 'sealGas') {
+                unit1Actions.onGasSealAndStart();
+              }
+            }}
             showLabels={showLabels}
             cameraResetKey={cameraResetKey}
           />
@@ -1743,26 +2404,32 @@ export default function App() {
                         </button>
                       )}
 
-                      {activeTitrationStep === 'distributing' && (
+                      {(activeTitrationStep === 'pre_mixing' || activeTitrationStep === 'distributing') && (
                         <>
                           <span
                             data-testid="pipette-counter"
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-lg bg-sky-50 text-sky-900 border border-sky-300 whitespace-nowrap"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-lg bg-amber-50 text-amber-900 border border-amber-300 whitespace-nowrap"
                           >
-                            <FlaskConical className="w-3.5 h-3.5 text-sky-600" />
+                            <FlaskConical className="w-3.5 h-3.5 text-amber-600" />
                             <span>
-                              تم تقسيم {titrationWorkflow.pipetteDistributedCount ?? 0} / 10 عينات
+                              {activeTitrationStep === 'pre_mixing'
+                                ? 'تفاعل المزيج وتغيّر لونه إلى الكهرماني قبل التقسيم...'
+                                : (titrationWorkflow.pipetteDistributedCount ?? 0) >= UNIT1_SAMPLE_COUNT
+                                  ? '✓ تم تقسيم 10 / 10 عينات — ابدأ بسقي ومعايرة العينة 1'
+                                  : `تم تقسيم ${titrationWorkflow.pipetteDistributedCount ?? 0} / 10 عينات`}
                             </span>
                           </span>
-                          <button
-                            type="button"
-                            data-testid="skip-distribution-btn"
-                            onClick={unit1Actions.onSkipDistribution}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-lg bg-amber-500 hover:bg-amber-400 text-white border border-amber-600 shadow-sm whitespace-nowrap"
-                          >
-                            <SkipForward className="w-3.5 h-3.5" />
-                            <span>تخطي التوزيع</span>
-                          </button>
+                          {(titrationWorkflow.pipetteDistributedCount ?? 0) < UNIT1_SAMPLE_COUNT && (
+                            <button
+                              type="button"
+                              data-testid="skip-distribution-btn"
+                              onClick={unit1Actions.onSkipDistribution}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-lg bg-amber-500 hover:bg-amber-400 text-white border border-amber-600 shadow-sm whitespace-nowrap"
+                            >
+                              <SkipForward className="w-3.5 h-3.5" />
+                              <span>تخطي التوزيع</span>
+                            </button>
+                          )}
                         </>
                       )}
 
@@ -1773,7 +2440,7 @@ export default function App() {
                         >
                           <Snowflake className="w-3.5 h-3.5 text-sky-600" />
                           <span>
-                            {`جاري نقل الكأس #${(titrationWorkflow.activeSampleIndex ?? 0) + 1} للحمام الجليدي...`}
+                            {`جاري نقل الكأس ${(titrationWorkflow.activeSampleIndex ?? 0) + 1} للحمام الجليدي...`}
                           </span>
                         </span>
                       )}
@@ -1788,7 +2455,11 @@ export default function App() {
                             className="inline-flex items-center gap-1.5 px-3 py-1 text-xs rounded-lg border-[1.5px] bg-[#0284c7] hover:bg-[#0369a1] text-white border-[#0284c7] font-bold shadow-md lab-step-pulse whitespace-nowrap"
                           >
                             <Snowflake className="w-3.5 h-3.5" />
-                            <span>{`3. الكأس #${nextUnit1SampleIdx + 1} للحمام الجليدي`}</span>
+                            <span>
+                              {nextUnit1SampleIdx === 0
+                                ? '3. ابدأ بسقي ومعايرة العينة 1'
+                                : `3. الكأس ${nextUnit1SampleIdx + 1} للحمام الجليدي`}
+                            </span>
                           </button>
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-lg bg-[#d1fae5] text-[#065f46] border border-[#059669] whitespace-nowrap">
@@ -1851,6 +2522,16 @@ export default function App() {
                         </span>
                       )}
 
+                      {activeTitrationStep === 'discarding_to_sink' && (
+                        <span
+                          data-testid="discarding-to-sink-status"
+                          className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-lg bg-sky-50 text-sky-900 border border-sky-300 whitespace-nowrap"
+                        >
+                          <Droplets className="w-3.5 h-3.5 text-sky-600" />
+                          <span>جاري رمي العينة المعايرة في حوض الطاولة...</span>
+                        </span>
+                      )}
+
                       {activeTitrationStep === 'drip' && (
                         <>
                           <button
@@ -1865,7 +2546,7 @@ export default function App() {
                               {titrationWorkflow.continuousDrip
                                 ? 'إيقاف التنقيط'
                                 : titrationWorkflow.starchAdded
-                                  ? '5. تنقيط دقيق من السحاحة'
+                                  ? '5. مواصلة التقطير الدقيق'
                                   : '5. تنقيط من السحاحة'}
                             </span>
                           </button>
@@ -1880,17 +2561,32 @@ export default function App() {
                         </>
                       )}
 
-                      {activeTitrationStep === 'starch' && (
-                        <button
-                          type="button"
-                          data-testid="step-btn-starch"
-                          data-step-active="true"
-                          onClick={unit1Actions.onAddStarch}
-                          className="inline-flex items-center gap-1.5 px-3 py-1 text-xs rounded-lg border-[1.5px] bg-[#0284c7] hover:bg-[#0369a1] text-white border-[#0284c7] font-bold shadow-md lab-step-pulse whitespace-nowrap"
+                      {activeTitrationStep === 'adding_starch' && (
+                        <span
+                          data-testid="adding-starch-status"
+                          className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-lg bg-indigo-50 text-indigo-900 border border-indigo-300 whitespace-nowrap"
                         >
-                          <Sparkles className="w-3.5 h-3.5" />
-                          <span>6. إضافة صمغ النشاء</span>
-                        </button>
+                          <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+                          <span>تم إيقاف التقطير — جاري إضافة صمغ النشاء...</span>
+                        </span>
+                      )}
+
+                      {activeTitrationStep === 'starch' && (
+                        <>
+                          <span className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-lg bg-amber-50 text-amber-900 border border-amber-300 whitespace-nowrap">
+                            قرب التكافؤ: أوقفنا التقطير لإضافة النشاء
+                          </span>
+                          <button
+                            type="button"
+                            data-testid="step-btn-starch"
+                            data-step-active="true"
+                            onClick={unit1Actions.onAddStarch}
+                            className="inline-flex items-center gap-1.5 px-3 py-1 text-xs rounded-lg border-[1.5px] bg-[#0284c7] hover:bg-[#0369a1] text-white border-[#0284c7] font-bold shadow-md lab-step-pulse whitespace-nowrap"
+                          >
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>6. إضافة صمغ النشاء</span>
+                          </button>
+                        </>
                       )}
 
                       {activeTitrationStep === 'record' && (
@@ -1902,7 +2598,7 @@ export default function App() {
                           className="inline-flex items-center gap-1.5 px-3 py-1 text-xs rounded-lg border-[1.5px] bg-[#059669] hover:bg-[#047857] text-white border-[#059669] font-bold shadow-md lab-step-pulse whitespace-nowrap"
                         >
                           <BookmarkCheck className="w-3.5 h-3.5" />
-                          <span>7. تسجيل حجم التكافؤ V_E</span>
+                          <span>7. تسجيل V_E ورمي العينة في الحوض</span>
                         </button>
                       )}
 
@@ -2103,59 +2799,190 @@ export default function App() {
               )}
 
               {isUnit3 && (
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
-                  <div className="inline-flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
-                    {(['rc', 'rl'] as const).map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        onClick={() => {
-                          setUnit3Circuit(c);
-                          setUnit3CurveKey(c === 'rl' ? 'i' : 'uMain');
-                          setSimTime(0);
-                          setIsPlaying(false);
-                        }}
-                        className={`px-2.5 py-1 text-[11px] font-semibold rounded-md ${
-                          unit3Circuit === c
-                            ? 'bg-sky-600 text-white'
-                            : 'text-slate-700 hover:bg-white'
-                        }`}
-                      >
-                        {c === 'rc' ? 'ثنائي القطب RC' : 'ثنائي القطب RL'}
-                      </button>
-                    ))}
+                <div className="flex flex-col gap-1.5 pb-1.5 border-b border-slate-100">
+                  <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+                    {ELECTRICAL_EXPERIMENTS_META.map((expMeta) => {
+                      const act = unit3ExpMode === expMeta.id;
+                      return (
+                        <button
+                          key={expMeta.id}
+                          type="button"
+                          data-testid={`u3-exp-tab-${expMeta.id}`}
+                          onClick={() => {
+                            setUnit3ExpMode(expMeta.id);
+                            setUnit3Circuit(expMeta.circuitType);
+                            setUnit3CurveKey(expMeta.circuitType === 'rl' ? 'i' : 'uMain');
+                            setSimTime(0);
+                            setIsPlaying(false);
+                          }}
+                          className={`px-2 py-1 text-[10.5px] font-bold rounded-md transition-colors whitespace-nowrap ${
+                            act
+                              ? 'bg-violet-600 text-white shadow-xs'
+                              : 'text-slate-700 hover:bg-white'
+                          }`}
+                        >
+                          {expMeta.shortTitle}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      data-testid="u3-exp-tab-legacy"
+                      onClick={() => {
+                        setUnit3ExpMode('legacy_rc_rl');
+                        setSimTime(0);
+                      }}
+                      className={`px-2 py-1 text-[10.5px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                        unit3ExpMode === 'legacy_rc_rl'
+                          ? 'bg-slate-800 text-white'
+                          : 'text-slate-600 hover:bg-white'
+                      }`}
+                    >
+                      التركيب الحر (Pin-Snap)
+                    </button>
                   </div>
-                  <div className="inline-flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
-                    {([1, 0, 2] as const).map((pos) => (
-                      <button
-                        key={pos}
-                        type="button"
-                        onClick={() => {
-                          setUnit3SwitchPos(pos);
-                          setSimTime(0);
-                          setIsPlaying(false);
-                        }}
-                        className={`px-2.5 py-1 text-[11px] font-semibold rounded-md ${
-                          unit3SwitchPos === pos
-                            ? pos === 1
-                              ? 'bg-emerald-600 text-white'
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="inline-flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+                        {(['rc', 'rl'] as const).map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => {
+                              setUnit3Circuit(c);
+                              setUnit3CurveKey(c === 'rl' ? 'i' : 'uMain');
+                              setSimTime(0);
+                              setIsPlaying(false);
+                            }}
+                            className={`px-2 py-0.5 text-[11px] font-semibold rounded-md ${
+                              unit3Circuit === c
+                                ? 'bg-sky-600 text-white'
+                                : 'text-slate-700 hover:bg-white'
+                            }`}
+                          >
+                            {c === 'rc' ? 'RC' : 'RL'}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="inline-flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+                        {([1, 0, 2] as const).map((pos) => (
+                          <button
+                            key={pos}
+                            type="button"
+                            onClick={() => {
+                              setUnit3SwitchPos(pos);
+                              setSimTime(0);
+                              setIsPlaying(false);
+                            }}
+                            className={`px-2 py-0.5 text-[11px] font-semibold rounded-md ${
+                              unit3SwitchPos === pos
+                                ? pos === 1
+                                  ? 'bg-emerald-600 text-white'
+                                  : pos === 2
+                                    ? 'bg-amber-500 text-white'
+                                    : 'bg-slate-600 text-white'
+                                : 'text-slate-700 hover:bg-white'
+                            }`}
+                          >
+                            {pos === 1
+                              ? unit3Circuit === 'rc'
+                                ? 'K=1 (شحن)'
+                                : 'K=1 (إقامة)'
                               : pos === 2
-                                ? 'bg-amber-500 text-white'
-                                : 'bg-slate-600 text-white'
-                            : 'text-slate-700 hover:bg-white'
-                        }`}
-                      >
-                        {pos === 1
-                          ? unit3Circuit === 'rc'
-                            ? 'K=1 (شحن)'
-                            : 'K=1 (إقامة)'
-                          : pos === 2
-                            ? unit3Circuit === 'rc'
-                              ? 'K=2 (تفريغ)'
-                              : 'K=2 (انقطاع)'
-                            : 'K=0 (مفتوحة)'}
-                      </button>
-                    ))}
+                                ? unit3Circuit === 'rc'
+                                  ? 'K=2 (تفريغ)'
+                                  : 'K=2 (انقطاع)'
+                                : 'K=0 (مفتوحة)'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1">
+                      {(unit3ExpMode === 'exp_rl_lamps' ||
+                        unit3ExpMode === 'exp_rl_magnetic' ||
+                        unit3ExpMode === 'exp_oscilloscope') && (
+                        <button
+                          type="button"
+                          onClick={() => setElecIronCore((v) => !v)}
+                          className={`px-2 py-0.5 text-[10.5px] font-bold rounded-md border ${
+                            elecIronCore
+                              ? 'bg-indigo-600 text-white border-indigo-700'
+                              : 'bg-white text-slate-700 border-slate-300'
+                          }`}
+                        >
+                          النواة الحديدية: {elecIronCore ? 'مدخلة ✓' : 'مخرجة'}
+                        </button>
+                      )}
+
+                      {unit3ExpMode === 'exp_rl_magnetic' && (
+                        <button
+                          type="button"
+                          onClick={() => setElecDiode((v) => !v)}
+                          className={`px-2 py-0.5 text-[10.5px] font-bold rounded-md border ${
+                            elecDiode
+                              ? 'bg-emerald-600 text-white border-emerald-700'
+                              : 'bg-rose-600 text-white border-rose-700'
+                          }`}
+                        >
+                          صمام التفريغ: {elecDiode ? 'متصل ✓' : 'منزوع (شرارة!)'}
+                        </button>
+                      )}
+
+                      {unit3ExpMode === 'exp_oscilloscope' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setScopeInvCh2((v) => !v)}
+                            className={`px-2 py-0.5 text-[10.5px] font-bold rounded-md border ${
+                              scopeInvCh2
+                                ? 'bg-rose-600 text-white border-rose-700'
+                                : 'bg-white text-slate-700 border-slate-300'
+                            }`}
+                          >
+                            INV CH2
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setScopeDual((v) => !v)}
+                            className={`px-2 py-0.5 text-[10.5px] font-bold rounded-md border ${
+                              scopeDual
+                                ? 'bg-sky-600 text-white border-sky-700'
+                                : 'bg-white text-slate-700 border-slate-300'
+                            }`}
+                          >
+                            DUAL
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setScopeHoldRun((v) => !v)}
+                            className={`px-2 py-0.5 text-[10.5px] font-bold rounded-md border ${
+                              scopeHoldRun
+                                ? 'bg-emerald-600 text-white border-emerald-700'
+                                : 'bg-amber-500 text-white border-amber-600'
+                            }`}
+                          >
+                            {scopeHoldRun ? 'RUN' : 'HOLD'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setScopeVDiv1((v) => (v === 2 ? 5 : v === 5 ? 10 : 2))}
+                            className="px-1.5 py-0.5 text-[10.5px] font-mono font-bold rounded-md border border-slate-300 bg-white text-slate-800"
+                          >
+                            V1:{scopeVDiv1}V
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setScopeMsDiv((v) => (v === 10 ? 20 : v === 20 ? 50 : 10))}
+                            className="px-1.5 py-0.5 text-[10.5px] font-mono font-bold rounded-md border border-slate-300 bg-white text-slate-800"
+                          >
+                            {scopeMsDiv}ms/d
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}

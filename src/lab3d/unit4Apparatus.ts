@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import acidBaseLabUrl from '../../acidbase_lab.glb?url';
+import {
+  createConfiguredGltfLoader,
+  disposeGlbScene,
+  tuneGlbGlassAndLiquidMaterial,
+} from './glbLoader';
 import {
   LabMaterialLibrary,
   createGraduationTexture,
@@ -100,9 +106,39 @@ function createPHMeterScreen(width: number, height: number) {
  * - Shielded glass pH electrode + coaxial cable + 3D Digital pH-Meter
  * - Indicator reagent bottle on bench matching active indicator tint
  */
+function createBadgeTag(text: string, borderHex: string): { sprite: THREE.Sprite; dispose: () => void } {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 72;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+  ctx.fillRect(4, 4, 248, 64);
+  ctx.strokeStyle = borderHex;
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, 248, 64);
+  ctx.fillStyle = '#f8fafc';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 26px "Cairo", "Tajawal", sans-serif';
+  ctx.fillText(text, 128, 37);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(0.54, 0.16, 1);
+  return {
+    sprite,
+    dispose: () => {
+      tex.dispose();
+      mat.dispose();
+    },
+  };
+}
+
 export function createUnit4Apparatus(
   mats: LabMaterialLibrary,
   maxAnisotropy: number,
+  onLoaded?: () => void,
 ): ApparatusHandle {
   const group = new THREE.Group();
   const disposables: { dispose: () => void }[] = [];
@@ -271,6 +307,9 @@ export function createUnit4Apparatus(
 
   const stopcock = buildDetailedStopcock(mats, track, 'orange');
   stopcock.position.set(0, 1.9, 0);
+  stopcock.traverse((c) => {
+    c.userData = { isPhStopcock: true };
+  });
   group.add(stopcock);
 
   const titrantMat = new THREE.MeshPhysicalMaterial({
@@ -326,13 +365,16 @@ export function createUnit4Apparatus(
   droplet.visible = false;
   group.add(droplet);
 
-  // Glass pH-Electrode Probe + Curved Coaxial Cable to Digital pH-Meter
+  // Glass pH-Electrode Probe Assembly (origin at bulb tip (0,0,0) so it can be dragged & calibrated)
+  const probeAssembly = new THREE.Group();
+  probeAssembly.position.set(0.28, 0.62, 0.08);
   const probeBody = new THREE.Mesh(
     new THREE.CylinderGeometry(0.044, 0.044, 1.32, 16),
     mats.matteBlack,
   );
-  probeBody.position.set(0.28, 1.28, 0.08);
-  group.add(probeBody);
+  probeBody.position.set(0, 0.66, 0);
+  probeBody.userData = { isPhProbe: true };
+  probeAssembly.add(probeBody);
 
   const glassBulbMat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
@@ -350,8 +392,10 @@ export function createUnit4Apparatus(
     new THREE.SphereGeometry(0.052, 14, 14),
     glassBulbMat,
   );
-  probeBulb.position.set(0.28, 0.62, 0.08);
-  group.add(probeBulb);
+  probeBulb.position.set(0, 0, 0);
+  probeBulb.userData = { isPhProbe: true };
+  probeAssembly.add(probeBulb);
+  group.add(probeAssembly);
 
   // High-Detail Slanted Digital 3D pH-Meter Console
   const meterConsole = buildDetailedDigitalConsole(mats, track, {
@@ -385,7 +429,7 @@ export function createUnit4Apparatus(
   );
   group.add(cableMesh);
 
-  // Colored Indicator Dropper Bottle on left-front of bench (high-detail amber glass + label)
+  // Fallback Indicator Dropper Bottle on left-front of bench (replaced by 3 GLB indicator bottles on load)
   const bottleGroup = buildDetailedReagentBottle(mats, track, {
     titleAr: 'كاشف ملون',
     subtitle: 'Indicateur pH',
@@ -398,18 +442,291 @@ export function createUnit4Apparatus(
   bottleGroup.position.set(-1.35, 0, 0.95);
   group.add(bottleGroup);
 
+  // Calibration Buffer Tags & Indicator Bottle Tags + Blender GLB loader
+  const calTag7 = track(createBadgeTag('منظم pH = 7.0', '#10b981'));
+  calTag7.sprite.position.set(-1.92, 0.72, -0.45);
+  const calTag4 = track(createBadgeTag('منظم pH = 4.0', '#f43f5e'));
+  calTag4.sprite.position.set(-1.38, 0.72, -0.45);
+  const indTagBbt = track(createBadgeTag('BBT', '#2563eb'));
+  indTagBbt.sprite.position.set(-2.02, 0.84, 0.85);
+  const indTagPhen = track(createBadgeTag('فينول فتالئين', '#db2777'));
+  indTagPhen.sprite.position.set(-1.50, 0.84, 0.85);
+  const indTagHel = track(createBadgeTag('هيليانتين', '#ea580c'));
+  indTagHel.sprite.position.set(-0.98, 0.84, 0.85);
+  group.add(calTag7.sprite, calTag4.sprite, indTagBbt.sprite, indTagPhen.sprite, indTagHel.sprite);
+
+  const indRingMat = track(
+    new THREE.MeshBasicMaterial({ color: 0x0284c7, side: THREE.DoubleSide }),
+  );
+  const activeIndRing = new THREE.Mesh(
+    track(new THREE.RingGeometry(0.18, 0.23, 24)),
+    indRingMat,
+  );
+  activeIndRing.rotation.x = -Math.PI / 2;
+  activeIndRing.position.set(-1.50, 0.068, 0.85);
+  group.add(activeIndRing);
+
+  const BUF7_POS: [number, number, number] = [-1.92, 0.44, -0.45];
+  const BUF4_POS: [number, number, number] = [-1.38, 0.44, -0.45];
+  const BEAKER_TARGET: [number, number, number] = [0.22, 0.82, 0.06];
+  const PROBE_PARK_POS = new THREE.Vector3(0.55, 1.38, -0.15);
+  const PROBE_IMMERSED_POS = new THREE.Vector3(0.28, 0.62, 0.08);
+
+  const indicatorMeshes: {
+    idx: number;
+    basePos: THREE.Vector3;
+    objs: { obj: THREE.Object3D; origPos: THREE.Vector3 }[];
+  }[] = [
+    { idx: 0, basePos: new THREE.Vector3(-2.02, 0, 0.85), objs: [] },
+    { idx: 1, basePos: new THREE.Vector3(-1.50, 0, 0.85), objs: [] },
+    { idx: 2, basePos: new THREE.Vector3(-0.98, 0, 0.85), objs: [] },
+  ];
+
+  let abGlbRoot: THREE.Group | null = null;
+  let isDisposedAb = false;
+  let activeDragMode: 'probe' | 'ind' | null = null;
+  let activeIndDragIdx = -1;
+
+  const abLoader = createConfiguredGltfLoader();
+  abLoader.load(
+    acidBaseLabUrl,
+    (gltf) => {
+      if (isDisposedAb) {
+        disposeGlbScene(gltf.scene);
+        return;
+      }
+      abGlbRoot = gltf.scene;
+      const probeParts: THREE.Object3D[] = [];
+      abGlbRoot.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          const mat = obj.material as THREE.Material;
+          if (mat && (mat.name === 'Borosilicate_Glass' || mat.name === 'Amber_Glass')) {
+            tuneGlbGlassAndLiquidMaterial(
+              mat,
+              mats.isSoftwareGl,
+              mat.name === 'Borosilicate_Glass' ? 'glass' : 'liquid',
+            );
+          } else if (mat && mat.name.endsWith('_Liq')) {
+            tuneGlbGlassAndLiquidMaterial(mat, mats.isSoftwareGl, 'liquid');
+          }
+        }
+        const n = obj.name;
+        if (!n) return;
+        if (n.startsWith('PH_Probe_')) {
+          probeParts.push(obj);
+        } else if (n.startsWith('Ind_BBT_')) {
+          obj.userData = { isPhIndicatorBottle: true, indicatorIdx: 0 };
+          indicatorMeshes[0].objs.push({ obj, origPos: obj.position.clone() });
+        } else if (n.startsWith('Ind_Phenol_')) {
+          obj.userData = { isPhIndicatorBottle: true, indicatorIdx: 1 };
+          indicatorMeshes[1].objs.push({ obj, origPos: obj.position.clone() });
+        } else if (n.startsWith('Ind_Helianthine_')) {
+          obj.userData = { isPhIndicatorBottle: true, indicatorIdx: 2 };
+          indicatorMeshes[2].objs.push({ obj, origPos: obj.position.clone() });
+        }
+      });
+
+      group.add(abGlbRoot);
+      if (probeParts.length > 0) {
+        probeBody.visible = false;
+        probeBulb.visible = false;
+        for (const pp of probeParts) {
+          pp.traverse((c) => {
+            c.userData = { isPhProbe: true };
+          });
+          probeAssembly.add(pp);
+        }
+      }
+      bottleGroup.visible = false;
+      onLoaded?.();
+    },
+    undefined,
+    () => {
+      // clean fallback
+    },
+  );
+
   const tmpCol = new THREE.Color();
   let lastElapsed = -1;
 
   return {
     group,
     defaultCameraPos: new THREE.Vector3(2.15, 2.75, 4.95),
-    defaultCameraTarget: new THREE.Vector3(0.2, 1.35, 0.05),
+    defaultCameraTarget: new THREE.Vector3(0.1, 1.35, 0.05),
     loupePos: new THREE.Vector3(0.45, 1.35, 1.85),
     loupeTarget: new THREE.Vector3(0.05, 0.95, 0),
+    getInteractiveCursor: (hitObj) => {
+      if (hitObj.userData?.isPhStopcock) return 'pointer';
+      if (hitObj.userData?.isPhProbe || hitObj.userData?.isPhIndicatorBottle) return 'grab';
+      return null;
+    },
+    beginDrag: (hitObj, vs) => {
+      if (hitObj.userData?.isPhProbe) {
+        const cal7 = (vs.phCal7Done ?? 0) > 0.5;
+        const cal4 = (vs.phCal4Done ?? 0) > 0.5;
+        const immersed = (vs.phProbeImmersed ?? 1) > 0.5;
+        activeDragMode = 'probe';
+
+        if (!cal7) {
+          return {
+            kind: 'calProbePh7',
+            planeMode: 'horizontal',
+            targetPos: BUF7_POS,
+            dropRadius: 0.42,
+            dropIndicatorScale: 4.0,
+            hintAr: 'اسحب مسبار الـ pH إلى محلول المعايرة المنظم pH = 7.0',
+            dropHintAr: '✓ أفلت الآن لمعايرة المسبار عند pH = 7.00',
+            onMove: (pt) => {
+              probeAssembly.position.set(
+                Math.max(-2.3, Math.min(1.5, pt.x)),
+                0.78,
+                Math.max(-1.2, Math.min(1.3, pt.z)),
+              );
+            },
+            onEnd: () => {
+              activeDragMode = null;
+            },
+          };
+        }
+        if (!cal4) {
+          return {
+            kind: 'calProbePh4',
+            planeMode: 'horizontal',
+            targetPos: BUF4_POS,
+            dropRadius: 0.42,
+            dropIndicatorScale: 4.0,
+            hintAr: 'اسحب مسبار الـ pH إلى محلول المعايرة المنظم pH = 4.0',
+            dropHintAr: '✓ أفلت الآن لإتمام المعايرة عند pH = 4.00',
+            onMove: (pt) => {
+              probeAssembly.position.set(
+                Math.max(-2.3, Math.min(1.5, pt.x)),
+                0.78,
+                Math.max(-1.2, Math.min(1.3, pt.z)),
+              );
+            },
+            onEnd: () => {
+              activeDragMode = null;
+            },
+          };
+        }
+        if (!immersed) {
+          return {
+            kind: 'immersePhProbe',
+            planeMode: 'horizontal',
+            targetPos: BEAKER_TARGET,
+            dropRadius: 0.48,
+            dropIndicatorScale: 4.2,
+            hintAr: 'اسحب مسبار الـ pH المعاير واغمره داخل بيشر المعايرة',
+            dropHintAr: '✓ أفلت الآن لغمر مسبار الـ pH في المحلول',
+            onMove: (pt) => {
+              probeAssembly.position.set(
+                Math.max(-2.3, Math.min(1.5, pt.x)),
+                0.96,
+                Math.max(-1.2, Math.min(1.3, pt.z)),
+              );
+            },
+            onEnd: () => {
+              activeDragMode = null;
+            },
+          };
+        }
+        // Already immersed: allow re-calibrating into pH=7 if dragged back!
+        return {
+          kind: 'calProbePh7',
+          planeMode: 'horizontal',
+          targetPos: BUF7_POS,
+          dropRadius: 0.42,
+          dropIndicatorScale: 4.0,
+          hintAr: 'اسحب المسبار نحو المحلول المنظم pH = 7.0 لإعادة المعايرة',
+          dropHintAr: '✓ أفلت الآن لمعايرة المسبار عند pH = 7.00',
+          onMove: (pt) => {
+            probeAssembly.position.set(
+              Math.max(-2.3, Math.min(1.5, pt.x)),
+              0.96,
+              Math.max(-1.2, Math.min(1.3, pt.z)),
+            );
+          },
+          onEnd: () => {
+            activeDragMode = null;
+          },
+        };
+      }
+
+      if (hitObj.userData?.isPhIndicatorBottle) {
+        const idx = hitObj.userData.indicatorIdx as number;
+        const entry = indicatorMeshes[idx];
+        const names = ['BBT (أزرق البروموتيمول)', 'الفينول فتالئين', 'الهليانتين'];
+        activeDragMode = 'ind';
+        activeIndDragIdx = idx;
+        return {
+          kind: 'applyPhIndicator',
+          sampleIndex: idx,
+          planeMode: 'horizontal',
+          targetPos: [0, 0.9, 0],
+          dropRadius: 0.52,
+          dropIndicatorScale: 4.5,
+          hintAr: `اسحب قطّارة ${names[idx] ?? 'الكاشف'} وأفلتها فوق بيشر المعايرة`,
+          dropHintAr: `✓ أفلت الآن لإضافة قطرات ${names[idx] ?? 'الكاشف'}`,
+          onMove: (pt, inside) => {
+            const dx = pt.x - entry.basePos.x;
+            const dz = pt.z - entry.basePos.z;
+            for (const o of entry.objs) {
+              o.obj.position.set(
+                o.origPos.x + dx,
+                o.origPos.y + (inside ? 0.95 : 0.45),
+                o.origPos.z + dz,
+              );
+            }
+          },
+          onEnd: () => {
+            activeDragMode = null;
+            activeIndDragIdx = -1;
+            for (const o of entry.objs) {
+              o.obj.position.copy(o.origPos);
+            }
+          },
+        };
+      }
+      return null;
+    },
+    handleInteractiveClick: (hitObj) => {
+      if (hitObj.userData?.isPhStopcock) {
+        return { action: 'togglePhDrip' };
+      }
+      if (hitObj.userData?.isPhIndicatorBottle) {
+        return {
+          action: 'applyPhIndicator',
+          index: hitObj.userData.indicatorIdx as number,
+        };
+      }
+      return null;
+    },
     update: (vs, elapsed) => {
       const isAnimating = lastElapsed >= 0 && Math.abs(elapsed - lastElapsed) > 1e-5;
       lastElapsed = elapsed;
+
+      const indIdx = Math.max(0, Math.min(2, Math.round(vs.indicatorIdx ?? 0)));
+      const indXArr = [-2.02, -1.50, -0.98];
+      activeIndRing.position.set(indXArr[indIdx] ?? -1.5, 0.068, 0.85);
+      if (activeDragMode !== 'ind' && activeIndDragIdx === -1) {
+        for (const e of indicatorMeshes) {
+          for (const o of e.objs) o.obj.position.copy(o.origPos);
+        }
+      }
+
+      if (activeDragMode !== 'probe') {
+        const calStep = Math.round(vs.phCalStep ?? 0); // 0=parked/immersed, 1=in pH7, 2=in pH4
+        const immersed = (vs.phProbeImmersed ?? 1) > 0.5;
+        if (calStep === 1) {
+          probeAssembly.position.set(-1.92, 0.28, -0.45);
+        } else if (calStep === 2) {
+          probeAssembly.position.set(-1.38, 0.28, -0.45);
+        } else if (immersed) {
+          probeAssembly.position.copy(PROBE_IMMERSED_POS);
+        } else {
+          probeAssembly.position.copy(PROBE_PARK_POS);
+        }
+      }
 
       const stirSpd = vs.stirSpeed ?? 2.8;
       stirBar.rotation.y = elapsed * stirSpd * 3.8;
@@ -450,6 +767,8 @@ export function createUnit4Apparatus(
       );
     },
     dispose: () => {
+      isDisposedAb = true;
+      if (abGlbRoot) disposeGlbScene(abGlbRoot);
       disposeApparatusTree(group, disposables);
     },
   };

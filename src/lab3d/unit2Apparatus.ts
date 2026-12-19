@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import mechanicsLabUrl from '../../mechanics_lab.glb?url';
+import {
+  createConfiguredGltfLoader,
+  disposeGlbScene,
+  tuneGlbGlassAndLiquidMaterial,
+} from './glbLoader';
 import {
   LabMaterialLibrary,
   createGraduationTexture,
@@ -371,6 +377,7 @@ function createVerticalMeterRulerTexture(maxAnisotropy: number): THREE.CanvasTex
 export function createUnit2Apparatus(
   mats: LabMaterialLibrary,
   maxAnisotropy: number,
+  onLoaded?: () => void,
 ): ApparatusHandle {
   const root = new THREE.Group();
   const disposables: { dispose: () => void }[] = [];
@@ -1170,6 +1177,23 @@ export function createUnit2Apparatus(
   incScene.add(incVecP.group, incVecRn.group, incVecF.group);
 
   // Digital Motion Analyzer Display (back-right)
+  // Vacuum vs Air Dual Newton Tube Group (loaded from mechanics_lab.glb beside main drop column)
+  const newtonDualGroup = new THREE.Group();
+  newtonDualGroup.position.set(-2.15, 0, -0.32);
+  newtonDualGroup.scale.setScalar(1.05);
+  fallScene.add(newtonDualGroup);
+
+  let mechGlbRoot: THREE.Group | null = null;
+  let isDisposedMech = false;
+  let vacHeavyNode: THREE.Object3D | null = null;
+  let vacLightNode: THREE.Object3D | null = null;
+  let airHeavyNode: THREE.Object3D | null = null;
+  let airLightNode: THREE.Object3D | null = null;
+
+  let gate1LedMat: THREE.MeshStandardMaterial | null = null;
+  let gate2LedMat: THREE.MeshStandardMaterial | null = null;
+  let airGliderGroup: THREE.Group | null = null;
+
   const incConsole = buildDetailedDigitalConsole(mats, track, {
     width: 1.36,
     height: 0.92,
@@ -1182,6 +1206,77 @@ export function createUnit2Apparatus(
   incMonitor.mesh.position.set(0, 0, 0.005);
   incConsole.screenMount.add(incMonitor.mesh);
   incScene.add(incConsole.group);
+
+  const mechLoader = createConfiguredGltfLoader();
+  mechLoader.load(
+    mechanicsLabUrl,
+    (gltf) => {
+      if (isDisposedMech) {
+        disposeGlbScene(gltf.scene);
+        return;
+      }
+      mechGlbRoot = gltf.scene;
+      const newtonParts: THREE.Object3D[] = [];
+      const airTrackParts: THREE.Object3D[] = [];
+      const gliderParts: THREE.Object3D[] = [];
+
+      mechGlbRoot.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          const mat = obj.material as THREE.Material;
+          if (mat && mat.name === 'Borosilicate_Glass') {
+            tuneGlbGlassAndLiquidMaterial(mat, mats.isSoftwareGl, 'glass');
+            obj.renderOrder = 10;
+          }
+        }
+        const n = obj.name;
+        if (!n) return;
+        if (n.startsWith('Newton_')) {
+          newtonParts.push(obj);
+        } else if (n.startsWith('AirTrack_') || n.startsWith('Photogate')) {
+          airTrackParts.push(obj);
+        } else if (n.startsWith('Glider_')) {
+          gliderParts.push(obj);
+        }
+      });
+
+      for (const np of newtonParts) {
+        newtonDualGroup.add(np);
+        if (np.name === 'Newton_Vac_Heavy') vacHeavyNode = np;
+        else if (np.name === 'Newton_Vac_Light') vacLightNode = np;
+        else if (np.name === 'Newton_Air_Heavy') airHeavyNode = np;
+        else if (np.name === 'Newton_Air_Light') airLightNode = np;
+      }
+
+      if (airTrackParts.length > 0) {
+        const trackAttach = new THREE.Group();
+        trackAttach.position.set(-inclineTrackLen, 0.02, 0);
+        trackAttach.scale.set(inclineTrackLen / 3.65, 1.0, 1.15);
+        for (const ap of airTrackParts) {
+          trackAttach.add(ap);
+          if (ap.name === 'Photogate1_Led' && ap instanceof THREE.Mesh) {
+            gate1LedMat = ap.material as THREE.MeshStandardMaterial;
+          } else if (ap.name === 'Photogate2_Led' && ap instanceof THREE.Mesh) {
+            gate2LedMat = ap.material as THREE.MeshStandardMaterial;
+          }
+        }
+        inclinePivot.add(trackAttach);
+      }
+
+      if (gliderParts.length > 0) {
+        airGliderGroup = new THREE.Group();
+        for (const gp of gliderParts) {
+          airGliderGroup.add(gp);
+        }
+        cartBodyGroup.add(airGliderGroup);
+      }
+
+      onLoaded?.();
+    },
+    undefined,
+    () => {
+      // clean fallback if GLB fails
+    },
+  );
 
   const defaultCameraPos = new THREE.Vector3(2.1, 2.55, 5.15);
   const defaultCameraTarget = new THREE.Vector3(0.15, 1.85, 0);
@@ -1245,6 +1340,15 @@ export function createUnit2Apparatus(
       fallBallGroup.position.set(0, yBall, 0);
       loupeTarget.set(0, yBall, 0);
       loupePos.set(0.35, yBall + 0.1, 1.85);
+
+      // Update Vacuum vs Air Dual Newton Tube comparison bodies
+      const vacY = 2.90 - Math.min(1, fallProg * 1.12) * 2.58;
+      const airHeavyY = 2.90 - Math.min(1, fallProg * 1.04) * 2.58;
+      const airLightY = 2.90 - Math.min(1, fallProg * 0.48) * 2.58;
+      if (vacHeavyNode) vacHeavyNode.position.y = vacY;
+      if (vacLightNode) vacLightNode.position.y = vacY;
+      if (airHeavyNode) airHeavyNode.position.y = airHeavyY;
+      if (airLightNode) airLightNode.position.y = airLightY;
 
       // Update 10 stroboscopy ghostly snapshots + horizontal tick lines to ruler
       for (let i = 0; i < strobeGhosts.length; i++) {
@@ -1507,6 +1611,18 @@ export function createUnit2Apparatus(
       wg.rotation.z = -sCur * 6.5;
     }
 
+    // Light up Photoelectric Gate 1 & Gate 2 LEDs as glider passes through
+    if (gate1LedMat) {
+      const g1Active = onIncline && Math.abs(incProg - 0.30) < 0.10;
+      gate1LedMat.emissiveIntensity = g1Active ? 3.5 : 0.4;
+      gate1LedMat.color.setHex(g1Active ? 0x34d399 : 0x059669);
+    }
+    if (gate2LedMat) {
+      const g2Active = onIncline && Math.abs(incProg - 0.68) < 0.10;
+      gate2LedMat.emissiveIntensity = g2Active ? 3.5 : 0.4;
+      gate2LedMat.color.setHex(g2Active ? 0x34d399 : 0x059669);
+    }
+
     // Center of mass of cart in world space (0.22 along surface normal)
     if (onIncline) {
       tmpNormalDir.set(Math.sin(angleRad), Math.cos(angleRad), 0);
@@ -1561,6 +1677,8 @@ export function createUnit2Apparatus(
     loupeTarget,
     update,
     dispose: () => {
+      isDisposedMech = true;
+      if (mechGlbRoot) disposeGlbScene(mechGlbRoot);
       if (fullPathMesh) {
         projScene.remove(fullPathMesh);
         fullPathMesh.geometry.dispose();

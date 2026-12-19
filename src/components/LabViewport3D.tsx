@@ -1,7 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { LAB_GLASS_CONFIG, createDarkFieldGlassEnvironment } from '../utils/labGlassMaterials';
 import {
   Camera,
   ChevronDown,
@@ -16,7 +16,9 @@ import {
 import { UnitId } from '../data/curriculum';
 import { createLabMaterialLibrary } from '../lab3d/materials';
 import {
+  ApparatusDragSession,
   ApparatusHandle,
+  SceneDragAction,
   createApparatusForUnit,
 } from '../lab3d/apparatusFactory';
 import {
@@ -25,6 +27,8 @@ import {
 } from '../lab3d/labelsCatalog';
 import { createClassroomBackdrop } from '../lab3d/classroomBackdrop';
 import { getChalkboardKey } from '../lab3d/chalkboardRenderer';
+import { getStudioElectronicsCameraPresets } from '../lab3d/unit3StudioGlbApparatus';
+import { ElectricalExpId } from '../physics/useElectricalSolver';
 
 interface LabViewport3DProps {
   unitId: UnitId;
@@ -37,6 +41,7 @@ interface LabViewport3DProps {
   loupeVolumeMl?: number;
   onToggleLoupe: () => void;
   onSelectSampleCup?: (sampleIndex: number) => void;
+  onSceneDragAction?: (action: SceneDragAction, sampleIndex?: number) => void;
   showLabels?: boolean;
   topRightExtra?: React.ReactNode;
   cameraResetKey?: string;
@@ -68,6 +73,7 @@ export function LabViewport3D({
   loupeVolumeMl,
   onToggleLoupe,
   onSelectSampleCup,
+  onSceneDragAction,
   showLabels = true,
   topRightExtra,
   cameraResetKey,
@@ -75,6 +81,7 @@ export function LabViewport3D({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const labelNodeRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const labelsOverlayRef = useRef<HTMLDivElement | null>(null);
 
   const [loupeZoom, setLoupeZoom] = useState<number>(2.5);
   const [webglError, setWebglError] = useState<string | null>(null);
@@ -85,6 +92,23 @@ export function LabViewport3D({
   const [hoveredSample, setHoveredSample] = useState<HoveredSampleInfo | null>(
     null,
   );
+  const [dragHud, setDragHud] = useState<{
+    hint: string;
+    overTarget: boolean;
+    isWarning?: boolean;
+  } | null>(null);
+  const dragWarningTimerRef = useRef<number | null>(null);
+
+  const showDragWarning = useCallback((hint: string) => {
+    if (dragWarningTimerRef.current !== null) {
+      window.clearTimeout(dragWarningTimerRef.current);
+    }
+    setDragHud({ hint, overTarget: false, isWarning: true });
+    dragWarningTimerRef.current = window.setTimeout(() => {
+      setDragHud((prev) => (prev?.isWarning ? null : prev));
+      dragWarningTimerRef.current = null;
+    }, 2400);
+  }, []);
 
   // Store reactive values in refs so WebGLRenderer mounts strictly once
   const visualStateRef = useRef(visualState);
@@ -101,6 +125,8 @@ export function LabViewport3D({
   showLabelsRef.current = showLabels;
   const onSelectSampleCupRef = useRef(onSelectSampleCup);
   onSelectSampleCupRef.current = onSelectSampleCup;
+  const onSceneDragActionRef = useRef(onSceneDragAction);
+  onSceneDragActionRef.current = onSceneDragAction;
 
   // Compute all 3D labels for raycast hover matching + display only hovered label unless showLabels is ON
   const allLabels = useMemo(
@@ -148,29 +174,29 @@ export function LabViewport3D({
     if (unitId === '3as-u1-kinetics') {
       if (u1Method === 0) {
         return {
-          top: { label: 'منظر علوي', pos: [-0.3, 6.8, 1.45] as [number, number, number], target: [-0.3, 0.6, 0.0] as [number, number, number] },
-          instrument: { label: 'تقريب على السحاحة', pos: [0.72, 3.35, 2.65] as [number, number, number], target: [0.0, 2.75, 0.25] as [number, number, number] },
-          focus: { label: 'تقريب على الدورق', pos: [0.65, 1.45, 2.15] as [number, number, number], target: [0.0, 0.68, 0.25] as [number, number, number] },
+          top: { label: 'منظر علوي', pos: [0.0, 0.72, 0.24] as [number, number, number], target: [0.0, 0.12, 0.0] as [number, number, number] },
+          instrument: { label: 'تقريب على السحاحة', pos: [0.15, 0.34, 0.34] as [number, number, number], target: [0.135, 0.28, 0.005] as [number, number, number] },
+          focus: { label: 'تقريب على العينات', pos: [-0.14, 0.2, 0.42] as [number, number, number], target: [-0.16, 0.06, 0.0] as [number, number, number] },
         };
       }
       if (u1Method === 1) {
         return {
-          top: { label: 'منظر علوي', pos: [0.25, 5.8, 1.25] as [number, number, number], target: [0.25, 0.7, 0.1] as [number, number, number] },
-          instrument: { label: 'تقريب على الجهاز', pos: [1.45, 1.45, 2.55] as [number, number, number], target: [1.45, 0.56, 0.1] as [number, number, number] },
-          focus: { label: 'تقريب على البيشر', pos: [-0.15, 1.65, 2.05] as [number, number, number], target: [-0.55, 0.85, 0.2] as [number, number, number] },
+          top: { label: 'منظر علوي', pos: [0.04, 0.56, 0.2] as [number, number, number], target: [0.04, 0.08, 0.0] as [number, number, number] },
+          instrument: { label: 'تقريب على الجهاز', pos: [-0.18, 0.19, 0.32] as [number, number, number], target: [-0.18, 0.09, 0.02] as [number, number, number] },
+          focus: { label: 'تقريب على البيشر', pos: [0.08, 0.18, 0.3] as [number, number, number], target: [0.115, 0.1, 0.005] as [number, number, number] },
         };
       }
       if (u1Method === 2) {
         return {
-          top: { label: 'منظر علوي', pos: [0.25, 5.8, 1.25] as [number, number, number], target: [0.25, 0.7, 0.15] as [number, number, number] },
-          instrument: { label: 'تقريب على المانومتر', pos: [1.45, 1.5, 2.55] as [number, number, number], target: [1.45, 0.58, 0.15] as [number, number, number] },
-          focus: { label: 'تقريب على الدورق', pos: [-0.15, 1.65, 2.15] as [number, number, number], target: [-0.65, 0.75, 0.2] as [number, number, number] },
+          top: { label: 'منظر علوي', pos: [0.04, 0.56, 0.2] as [number, number, number], target: [0.04, 0.08, 0.0] as [number, number, number] },
+          instrument: { label: 'تقريب على مقياس الضغط', pos: [-0.195, 0.19, 0.32] as [number, number, number], target: [-0.195, 0.09, 0.02] as [number, number, number] },
+          focus: { label: 'تقريب على الدورق', pos: [0.08, 0.18, 0.32] as [number, number, number], target: [0.115, 0.1, 0.005] as [number, number, number] },
         };
       }
       return {
-        top: { label: 'منظر علوي', pos: [0.15, 5.9, 1.35] as [number, number, number], target: [0.15, 0.9, 0.15] as [number, number, number] },
-        instrument: { label: 'تقريب على المخبار', pos: [0.65, 2.05, 2.55] as [number, number, number], target: [0.35, 1.45, 0.2] as [number, number, number] },
-        focus: { label: 'تقريب على الدورق', pos: [-0.85, 1.65, 2.15] as [number, number, number], target: [-1.28, 0.72, 0.2] as [number, number, number] },
+        top: { label: 'منظر علوي', pos: [0.02, 0.64, 0.22] as [number, number, number], target: [0.02, 0.12, 0.0] as [number, number, number] },
+        instrument: { label: 'تقريب على المخبار', pos: [0.16, 0.26, 0.38] as [number, number, number], target: [0.16, 0.22, 0.0] as [number, number, number] },
+        focus: { label: 'تقريب على الدورق', pos: [-0.24, 0.19, 0.36] as [number, number, number], target: [-0.245, 0.08, 0.01] as [number, number, number] },
       };
     }
 
@@ -198,10 +224,26 @@ export function LabViewport3D({
     }
 
     if (unitId === '3as-u3-rc-rl') {
+      const expIdx = Math.round(visualState.unit3ExpIdx ?? 0);
+      const expOrder: ElectricalExpId[] = [
+        'exp_rc_lamps',
+        'exp_rc_micro',
+        'exp_rl_lamps',
+        'exp_rl_magnetic',
+        'exp_oscilloscope',
+      ];
+      if (expIdx >= 1 && expIdx <= expOrder.length) {
+        const p = getStudioElectronicsCameraPresets(expOrder[expIdx - 1]);
+        return {
+          top: p.top,
+          instrument: p.instrument,
+          focus: p.focus,
+        };
+      }
       return {
-        top: { label: 'منظر علوي', pos: [0.15, 5.8, 1.25] as [number, number, number], target: [0.15, 0.45, 0.05] as [number, number, number] },
-        instrument: { label: 'تقريب على الراسم', pos: [1.85, 1.45, 1.95] as [number, number, number], target: [1.85, 0.62, -0.6] as [number, number, number] },
-        focus: { label: 'تقريب على الدارة', pos: [-0.2, 1.95, 2.75] as [number, number, number], target: [-0.3, 0.45, 0.25] as [number, number, number] },
+        top: { label: 'منظر علوي', pos: [0.0, 0.72, 0.24] as [number, number, number], target: [0.0, 0.02, -0.02] as [number, number, number] },
+        instrument: { label: 'تقريب على الراسم', pos: [0.22, 0.21, 0.28] as [number, number, number], target: [0.22, 0.1, -0.08] as [number, number, number] },
+        focus: { label: 'تقريب على الدارة', pos: [-0.02, 0.2, 0.45] as [number, number, number], target: [0.0, 0.04, 0.02] as [number, number, number] },
       };
     }
 
@@ -242,7 +284,7 @@ export function LabViewport3D({
       instrument: { label: 'تقريب على الأداة', pos: [0.85, 1.85, 2.45] as [number, number, number], target: [0.0, 0.85, 0.0] as [number, number, number] },
       focus: { label: 'تقريب على الجسم', pos: [-0.55, 1.65, 2.35] as [number, number, number], target: [0.0, 0.65, 0.0] as [number, number, number] },
     };
-  }, [unitId, visualState.subSimIndex, visualState.unit1Method, visualState.fallProgress]);
+  }, [unitId, visualState.subSimIndex, visualState.unit1Method, visualState.unit3ExpIdx, visualState.fallProgress]);
 
   // Clear hovered sample and active preset when switching units or sub-modes
   useEffect(() => {
@@ -258,6 +300,7 @@ export function LabViewport3D({
     resetCamera: () => void;
     setCameraView: (pos: [number, number, number], target: [number, number, number]) => void;
     requestRender: () => void;
+    projectLabelsNow: () => void;
   } | null>(null);
 
   useEffect(() => {
@@ -310,64 +353,16 @@ export function LabViewport3D({
     scene.background = bgTex;
     scene.fog = new THREE.FogExp2(0x273549, 0.011);
 
-    // Procedural RoomEnvironment + studio softbox window strips for crisp glassware reflections
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const roomEnv = new RoomEnvironment();
-    const stripGeo = new THREE.PlaneGeometry(2.2, 18);
-    const stripMatBright = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(3.6, 3.7, 4.0),
-      side: THREE.DoubleSide,
-    });
-    const stripMatCool = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(2.4, 2.9, 3.6),
-      side: THREE.DoubleSide,
-    });
-    const darkPanelGeo = new THREE.PlaneGeometry(5.5, 18);
-    const darkPanelMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0.06, 0.09, 0.14),
-      side: THREE.DoubleSide,
-    });
-
-    // Left 45° tall vertical softbox window strip (creates sharp longitudinal specular streaks)
-    const leftWindow = new THREE.Mesh(stripGeo, stripMatBright);
-    leftWindow.position.set(-7.5, 4.0, 7.5);
-    leftWindow.lookAt(0, 2.0, 0);
-    roomEnv.add(leftWindow);
-
-    // Right 45° secondary cool studio strip
-    const rightWindow = new THREE.Mesh(stripGeo, stripMatCool);
-    rightWindow.position.set(7.5, 4.5, 7.5);
-    rightWindow.lookAt(0, 2.0, 0);
-    roomEnv.add(rightWindow);
-
-    // Dark contrast baffle behind/beside window strips so glass edges show crisp Fresnel dark-to-bright contrast
-    const leftBaffle = new THREE.Mesh(darkPanelGeo, darkPanelMat);
-    leftBaffle.position.set(-10.2, 3.5, 2.0);
-    leftBaffle.lookAt(0, 2.0, 0);
-    roomEnv.add(leftBaffle);
-
-    const overheadStrip = new THREE.Mesh(new THREE.PlaneGeometry(10, 2.4), stripMatBright);
-    overheadStrip.position.set(0, 10.5, 2.0);
-    overheadStrip.rotation.x = Math.PI / 2;
-    roomEnv.add(overheadStrip);
-
-    const envRT = pmremGenerator.fromScene(roomEnv, 0.02);
+    // Dark-Field studio PMREM environment for razor-sharp cylindrical glassware specular rims
+    const envRT = createDarkFieldGlassEnvironment(renderer);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = 1.05;
-    stripGeo.dispose();
-    darkPanelGeo.dispose();
-    overheadStrip.geometry.dispose();
-    stripMatBright.dispose();
-    stripMatCool.dispose();
-    darkPanelMat.dispose();
-    roomEnv.dispose();
-    pmremGenerator.dispose();
+    scene.environmentIntensity = LAB_GLASS_CONFIG.pmrem.environmentIntensity;
 
     // Cameras (main perspective + telephoto optical loupe)
-    const camera = new THREE.PerspectiveCamera(46, width / height, 0.1, 80);
+    const camera = new THREE.PerspectiveCamera(46, width / height, 0.04, 80);
     camera.position.set(0.0, 4.0, 7.8);
 
-    const loupeCamera = new THREE.PerspectiveCamera(20, 1, 0.1, 50);
+    const loupeCamera = new THREE.PerspectiveCamera(20, 1, 0.02, 50);
 
     // OrbitControls
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -485,8 +480,21 @@ export function LabViewport3D({
     const camTargetGoal = new THREE.Vector3(0, 1.1, 0);
     const camPosGoal = new THREE.Vector3(2.4, 2.7, 4.8);
     let camTransitionActive = false;
+    let wasDiscardingToSink = false;
 
-    const mountUnit = (nextUnit: UnitId) => {
+    // Lifecycle & clock state declared before mountUnit so sync/async GLB callbacks never hit TDZ
+    let frameId = 0;
+    let disposed = false;
+    let renderBusy = false;
+    let renderDirty = false;
+    const clock = new THREE.Clock();
+    let elapsed = 0;
+    const projVec = new THREE.Vector3();
+    const loupeSizeVec = new THREE.Vector2();
+    let cachedLoupeCanvas: HTMLCanvasElement | null = null;
+    let cachedLoupeCtx: CanvasRenderingContext2D | null = null;
+
+    const mountUnit = (nextUnit: UnitId, snapCamera = false) => {
       if (currentApparatus) {
         scene.remove(currentApparatus.group);
         currentApparatus.dispose();
@@ -503,9 +511,32 @@ export function LabViewport3D({
         }
       });
       scene.add(currentApparatus.group);
+      currentApparatus.update(visualStateRef.current, elapsed);
+
+      const isMetricRoom = nextUnit === '3as-u1-kinetics' || nextUnit === '3as-u3-rc-rl';
+      const isOpticsDark = nextUnit === '1as-u2-refraction';
+      controls.minDistance = isMetricRoom ? 0.24 : 1.6;
+      controls.maxDistance = isMetricRoom ? 4.2 : 12.5;
+      if (!isSoftGl) {
+        const sBound = isMetricRoom ? 2.4 : 5.5;
+        keyLight.shadow.camera.left = -sBound;
+        keyLight.shadow.camera.right = sBound;
+        keyLight.shadow.camera.top = sBound;
+        keyLight.shadow.camera.bottom = -sBound;
+        keyLight.shadow.camera.updateProjectionMatrix();
+      }
+      if (scene.fog instanceof THREE.FogExp2) {
+        scene.fog.density = isMetricRoom ? 0.004 : isOpticsDark ? 0.022 : 0.011;
+      }
+      renderer.toneMappingExposure = isMetricRoom ? 0.82 : isOpticsDark ? 0.68 : 1.05;
+      scene.environmentIntensity = isMetricRoom ? 0.72 : isOpticsDark ? 0.35 : 1.05;
+      overheadLabLamp.intensity = isMetricRoom ? 1.15 : isOpticsDark ? 0.45 : 2.2;
+      benchWarmLight.intensity = isMetricRoom ? 0.75 : isOpticsDark ? 0.32 : 1.3;
+      keyLight.intensity = isMetricRoom ? 1.15 : isOpticsDark ? 0.55 : 1.55;
+
       camPosGoal.copy(currentApparatus.defaultCameraPos);
       camTargetGoal.copy(currentApparatus.defaultCameraTarget);
-      if (isSoftGl) {
+      if (isSoftGl || snapCamera) {
         camera.position.copy(camPosGoal);
         controls.target.copy(camTargetGoal);
         controls.update();
@@ -515,35 +546,93 @@ export function LabViewport3D({
       }
     };
 
-    mountUnit(unitId);
+    mountUnit(unitId, true);
 
     controls.addEventListener('start', () => {
       camTransitionActive = false;
       setActiveCamPreset(null);
     });
 
-    // Raycaster for apparatus hover labels (all units) & interactive sample cup selection (Unit 1 Method 0)
+    // Raycaster & 3D Drag-and-Drop controller (interactive lab glassware & instruments)
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
     const anchorVec = new THREE.Vector3();
+    const dragPlane = new THREE.Plane();
+    const dragHitPt = new THREE.Vector3();
+    const dragPlaneNormal = new THREE.Vector3();
+    const dragTargetVec = new THREE.Vector3();
+
+    const dropRingMat = new THREE.MeshBasicMaterial({
+      color: 0x0284c7,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const dropDiscMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const dropIndicatorGroup = new THREE.Group();
+    const dropRingMesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.042, 0.056, 32),
+      dropRingMat,
+    );
+    dropRingMesh.rotation.x = -Math.PI / 2;
+    const dropDiscMesh = new THREE.Mesh(
+      new THREE.CircleGeometry(0.042, 32),
+      dropDiscMat,
+    );
+    dropDiscMesh.rotation.x = -Math.PI / 2;
+    dropIndicatorGroup.add(dropRingMesh, dropDiscMesh);
+    dropIndicatorGroup.visible = false;
+    dropIndicatorGroup.renderOrder = 15;
+    scene.add(dropIndicatorGroup);
+
+    let activeDragSession: ApparatusDragSession | null = null;
+    let activePointerId: number | null = null;
+    let dragOverTarget = false;
     let lastPickMs = 0;
     let lastPickedIdx: number | null = null;
     let lastHoveredSceneLbl: string | null = null;
     let downX = 0;
     let downY = 0;
 
+    const isVisibleInTree = (obj: THREE.Object3D): boolean => {
+      let cur: THREE.Object3D | null = obj;
+      while (cur) {
+        if (!cur.visible) return false;
+        cur = cur.parent;
+      }
+      return true;
+    };
+
     const inspectPointer = (
       e: PointerEvent,
-    ): { sample: HoveredSampleInfo | null; labelId: string | null } => {
-      if (!currentApparatus) return { sample: null, labelId: null };
+    ): {
+      sample: HoveredSampleInfo | null;
+      labelId: string | null;
+      firstInteractiveHit: THREE.Object3D | null;
+      hits: THREE.Intersection[];
+    } => {
+      if (!currentApparatus) {
+        return { sample: null, labelId: null, firstInteractiveHit: null, hits: [] };
+      }
       const rect = renderer.domElement.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return { sample: null, labelId: null };
+      if (rect.width <= 0 || rect.height <= 0) {
+        return { sample: null, labelId: null, firstInteractiveHit: null, hits: [] };
+      }
 
       pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
 
       raycaster.setFromCamera(pointerNdc, camera);
-      const hits = raycaster.intersectObjects(currentApparatus.group.children, true);
+      const hits = raycaster
+        .intersectObjects(currentApparatus.group.children, true)
+        .filter((hit) => isVisibleInTree(hit.object));
 
       let foundSample: HoveredSampleInfo | null = null;
       if (
@@ -565,39 +654,133 @@ export function LabViewport3D({
         }
       }
 
+      let firstInteractiveHit: THREE.Object3D | null = null;
+      for (const hit of hits) {
+        const cur = currentApparatus.getInteractiveCursor?.(
+          hit.object,
+          visualStateRef.current,
+        );
+        if (cur) {
+          firstInteractiveHit = hit.object;
+          break;
+        }
+      }
+
       let foundLabelId: string | null = foundSample ? 'u1-cups' : null;
       if (!foundLabelId && hits.length > 0) {
         const hitPt = hits[0].point;
+        const maxDist = unitIdRef.current === '3as-u1-kinetics' ? 0.22 : 1.65;
         let bestDist = Infinity;
         for (const lbl of allLabelsRef.current) {
           anchorVec.set(lbl.anchor[0], lbl.anchor[1], lbl.anchor[2]);
-          // Compare primarily in XZ + damped Y so tall labels (e.g. burette/erlenmeyer) match cleanly
           const dx = hitPt.x - anchorVec.x;
           const dz = hitPt.z - anchorVec.z;
           const dy = (hitPt.y - anchorVec.y) * 0.45;
           const d = Math.hypot(dx, dy, dz);
-          if (d < bestDist && d < 1.65) {
+          if (d < bestDist && d < maxDist) {
             bestDist = d;
             foundLabelId = lbl.id;
           }
         }
       }
 
-      return { sample: foundSample, labelId: foundLabelId };
+      return { sample: foundSample, labelId: foundLabelId, firstInteractiveHit, hits };
     };
 
+    const finishDrag = (didTriggerDrop: boolean) => {
+      if (!activeDragSession) return;
+      const session = activeDragSession;
+      activeDragSession = null;
+      if (activePointerId !== null) {
+        try {
+          if (renderer.domElement.hasPointerCapture(activePointerId)) {
+            renderer.domElement.releasePointerCapture(activePointerId);
+          }
+        } catch {
+          // ignore release errors if element detached
+        }
+        activePointerId = null;
+      }
+      controls.enabled = true;
+      dropIndicatorGroup.visible = false;
+      setDragHud(null);
+      renderer.domElement.style.cursor = '';
+      session.onEnd(didTriggerDrop);
+      if (didTriggerDrop && onSceneDragActionRef.current) {
+        const val = session.continuous ? lastLiveDragVal : session.sampleIndex;
+        onSceneDragActionRef.current(session.kind, val);
+      }
+      requestRender();
+    };
+
+    let lastLiveDragVal: number | undefined = undefined;
+
     const handlePointerMove = (e: PointerEvent) => {
+      if (activeDragSession) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        raycaster.setFromCamera(pointerNdc, camera);
+        if (raycaster.ray.intersectPlane(dragPlane, dragHitPt)) {
+          if (activeDragSession.continuous) {
+            dragOverTarget = true;
+            activeDragSession.onMove(dragHitPt, true);
+            if (activeDragSession.onLiveDragValue) {
+              const liveVal = activeDragSession.onLiveDragValue(dragHitPt);
+              lastLiveDragVal = liveVal;
+              onSceneDragActionRef.current?.(activeDragSession.kind, liveVal);
+            }
+            requestRender();
+            return;
+          }
+          dragTargetVec.set(...activeDragSession.targetPos);
+          const dist =
+            activeDragSession.planeMode === 'horizontal'
+              ? Math.hypot(dragHitPt.x - dragTargetVec.x, dragHitPt.z - dragTargetVec.z)
+              : dragHitPt.distanceTo(dragTargetVec);
+          const isInside = dist <= activeDragSession.dropRadius;
+          if (isInside !== dragOverTarget) {
+            dragOverTarget = isInside;
+            setDragHud({
+              hint: isInside ? activeDragSession.dropHintAr : activeDragSession.hintAr,
+              overTarget: isInside,
+            });
+          }
+          dropRingMat.color.setHex(isInside ? 0x10b981 : 0x0284c7);
+          dropDiscMat.color.setHex(isInside ? 0x34d399 : 0x38bdf8);
+          dropDiscMat.opacity = isInside ? 0.36 : 0.2;
+          const baseScale =
+            activeDragSession.dropIndicatorScale ??
+            (unitIdRef.current === '3as-u1-kinetics' ? 1.0 : 4.2);
+          dropIndicatorGroup.scale.setScalar(baseScale * (isInside ? 1.18 : 1.0));
+          activeDragSession.onMove(dragHitPt, isInside);
+          requestRender();
+        }
+        return;
+      }
+
       const now = performance.now();
-      if (now - lastPickMs < 55) return;
+      if (now - lastPickMs < 48) return;
       lastPickMs = now;
 
-      const { sample, labelId } = inspectPointer(e);
+      const { sample, labelId, firstInteractiveHit } = inspectPointer(e);
       const nextIdx = sample ? sample.index : null;
       if (nextIdx !== lastPickedIdx) {
         lastPickedIdx = nextIdx;
         setHoveredSample(sample);
-        renderer.domElement.style.cursor = sample ? 'pointer' : '';
       }
+
+      let desiredCursor = sample ? 'pointer' : '';
+      if (currentApparatus && firstInteractiveHit) {
+        const cur = currentApparatus.getInteractiveCursor?.(
+          firstInteractiveHit,
+          visualStateRef.current,
+        );
+        if (cur) desiredCursor = cur;
+      }
+      renderer.domElement.style.cursor = desiredCursor;
+
       if (labelId !== lastHoveredSceneLbl) {
         lastHoveredSceneLbl = labelId;
         setHoveredSceneLabelId(labelId);
@@ -607,17 +790,118 @@ export function LabViewport3D({
     const handlePointerDown = (e: PointerEvent) => {
       downX = e.clientX;
       downY = e.clientY;
+      if (!currentApparatus || e.button !== 0) return;
+
+      const { hits } = inspectPointer(e);
+      let blockedHint: string | null = null;
+      for (const hit of hits) {
+        const session = currentApparatus.beginDrag?.(hit.object, visualStateRef.current);
+        if (session) {
+          // Intercept pointer BEFORE OrbitControls so dragging moves the 3D prop instead of orbiting the camera
+          e.stopImmediatePropagation();
+          e.preventDefault();
+          activeDragSession = session;
+          activePointerId = e.pointerId;
+          try {
+            renderer.domElement.setPointerCapture(e.pointerId);
+          } catch {
+            // ignore synthetic pointer events without active pointerId
+          }
+          dragOverTarget = false;
+          controls.enabled = false;
+          renderer.domElement.style.cursor = 'grabbing';
+
+          dragTargetVec.set(...session.targetPos);
+          if (session.planeMode === 'horizontal') {
+            dragPlane.setFromNormalAndCoplanarPoint(
+              new THREE.Vector3(0, 1, 0),
+              new THREE.Vector3(hit.point.x, Math.max(0.04, hit.point.y), hit.point.z),
+            );
+          } else {
+            dragPlaneNormal.set(
+              camera.position.x - dragTargetVec.x,
+              0,
+              camera.position.z - dragTargetVec.z,
+            );
+            if (dragPlaneNormal.lengthSq() < 1e-4) dragPlaneNormal.set(0, 0, 1);
+            dragPlaneNormal.normalize();
+            dragPlane.setFromNormalAndCoplanarPoint(dragPlaneNormal, dragTargetVec);
+          }
+
+          dropIndicatorGroup.position.set(
+            session.targetPos[0],
+            session.targetPos[1] + 0.008,
+            session.targetPos[2],
+          );
+          const baseScale =
+            session.dropIndicatorScale ??
+            (unitIdRef.current === '3as-u1-kinetics' ? 1.0 : 4.2);
+          dropIndicatorGroup.scale.setScalar(baseScale);
+          dropRingMat.color.setHex(0x0284c7);
+          dropDiscMat.color.setHex(0x38bdf8);
+          dropDiscMat.opacity = 0.2;
+          dropIndicatorGroup.visible = !session.continuous;
+          lastLiveDragVal = undefined;
+          if (dragWarningTimerRef.current !== null) {
+            window.clearTimeout(dragWarningTimerRef.current);
+            dragWarningTimerRef.current = null;
+          }
+          setDragHud({ hint: session.hintAr, overTarget: false });
+          requestRender();
+          return;
+        }
+        if (!blockedHint) {
+          blockedHint =
+            currentApparatus.getBlockedDragHint?.(hit.object, visualStateRef.current) ?? null;
+        }
+      }
+      if (blockedHint) {
+        showDragWarning(blockedHint);
+      }
     };
 
     const handlePointerUp = (e: PointerEvent) => {
-      if (Math.hypot(e.clientX - downX, e.clientY - downY) >= 6) return;
-      const { sample } = inspectPointer(e);
+      const movedPx = Math.hypot(e.clientX - downX, e.clientY - downY);
+      if (activeDragSession) {
+        e.stopImmediatePropagation();
+        if (movedPx >= 6) {
+          finishDrag(dragOverTarget);
+          return;
+        }
+        // Short click on a draggable item: cancel drag smoothly & fall through to normal click
+        finishDrag(false);
+      }
+
+      if (movedPx >= 6) return;
+      const { sample, hits } = inspectPointer(e);
+      if (currentApparatus && onSceneDragActionRef.current) {
+        for (const hit of hits) {
+          const clickAct = currentApparatus.handleInteractiveClick?.(
+            hit.object,
+            visualStateRef.current,
+          );
+          if (clickAct) {
+            onSceneDragActionRef.current(clickAct.action, clickAct.index);
+            return;
+          }
+        }
+      }
       if (sample && onSelectSampleCupRef.current) {
         onSelectSampleCupRef.current(sample.index);
       }
     };
 
-    const handlePointerLeave = () => {
+    const handlePointerLeave = (e: PointerEvent) => {
+      if (
+        !activeDragSession &&
+        e.relatedTarget instanceof Node &&
+        labelsOverlayRef.current?.contains(e.relatedTarget)
+      ) {
+        return;
+      }
+      if (activeDragSession) {
+        finishDrag(false);
+      }
       if (lastPickedIdx !== null) {
         lastPickedIdx = null;
         setHoveredSample(null);
@@ -629,22 +913,10 @@ export function LabViewport3D({
       }
     };
 
-    renderer.domElement.addEventListener('pointermove', handlePointerMove);
-    renderer.domElement.addEventListener('pointerdown', handlePointerDown);
-    renderer.domElement.addEventListener('pointerup', handlePointerUp);
+    renderer.domElement.addEventListener('pointermove', handlePointerMove, { capture: true });
+    renderer.domElement.addEventListener('pointerdown', handlePointerDown, { capture: true });
+    renderer.domElement.addEventListener('pointerup', handlePointerUp, { capture: true });
     renderer.domElement.addEventListener('pointerleave', handlePointerLeave);
-
-    // Software WebGL fenceSync pacer (never stalls headless browser)
-    let frameId = 0;
-    let disposed = false;
-    let renderBusy = false;
-    let renderDirty = false;
-    const clock = new THREE.Clock();
-    let elapsed = 0;
-    const projVec = new THREE.Vector3();
-    const loupeSizeVec = new THREE.Vector2();
-    let cachedLoupeCanvas: HTMLCanvasElement | null = null;
-    let cachedLoupeCtx: CanvasRenderingContext2D | null = null;
 
     function projectFloatingLabels() {
       const list = floatingLabelsRef.current;
@@ -705,6 +977,34 @@ export function LabViewport3D({
         elapsed += dt;
       }
 
+      const discardingToSink =
+        unitIdRef.current === '3as-u1-kinetics' &&
+        Math.round(visualStateRef.current.unit1Method ?? 0) === 0 &&
+        (visualStateRef.current.discardToSinkAnim ?? 0) > 0.5;
+      if (discardingToSink && !wasDiscardingToSink) {
+        wasDiscardingToSink = true;
+        camPosGoal.set(0.62, 0.34, 0.52);
+        camTargetGoal.set(0.7, 0.05, -0.22);
+        if (isSoftGl) {
+          camera.position.copy(camPosGoal);
+          controls.target.copy(camTargetGoal);
+        } else {
+          camTransitionActive = true;
+        }
+      } else if (!discardingToSink && wasDiscardingToSink) {
+        wasDiscardingToSink = false;
+        if (currentApparatus) {
+          camPosGoal.copy(currentApparatus.defaultCameraPos);
+          camTargetGoal.copy(currentApparatus.defaultCameraTarget);
+          if (isSoftGl) {
+            camera.position.copy(camPosGoal);
+            controls.target.copy(camTargetGoal);
+          } else {
+            camTransitionActive = true;
+          }
+        }
+      }
+
       if (camTransitionActive && !isSoftGl) {
         const k = 1 - Math.exp(-6.5 * dt);
         camera.position.lerp(camPosGoal, k);
@@ -720,14 +1020,16 @@ export function LabViewport3D({
       controls.update();
       camera.updateMatrixWorld();
 
-      const useBlenderBench =
-        unitIdRef.current === '3as-u1-kinetics' &&
-        Math.round(visualStateRef.current.unit1Method ?? 0) === 0;
-      benchGroup.visible = !useBlenderBench;
-      classroomBackdrop.setFloorY(useBlenderBench ? -3.05 : -0.25);
+      const useBlenderLabRoom =
+        unitIdRef.current === '3as-u1-kinetics' || unitIdRef.current === '3as-u3-rc-rl';
+      benchGroup.visible = !useBlenderLabRoom;
+      classroomBackdrop.group.visible = !useBlenderLabRoom;
 
       if (currentApparatus) {
-        currentApparatus.update(visualStateRef.current, elapsed);
+        currentApparatus.update(
+          { ...visualStateRef.current, showLabels: showLabelsRef.current ? 1 : 0 },
+          elapsed,
+        );
       }
 
       // Sync high-res chalkboard formulas whenever unit or experiment method changes
@@ -824,11 +1126,13 @@ export function LabViewport3D({
 
     sceneApiRef.current = {
       switchUnit: (nextUnit: UnitId) => {
+        finishDrag(false);
         mountUnit(nextUnit);
         requestRender();
       },
       resetCamera: () => {
         if (!currentApparatus) return;
+        currentApparatus.update(visualStateRef.current, elapsed);
         camPosGoal.copy(currentApparatus.defaultCameraPos);
         camTargetGoal.copy(currentApparatus.defaultCameraTarget);
         if (isSoftGl) {
@@ -853,6 +1157,7 @@ export function LabViewport3D({
         requestRender();
       },
       requestRender,
+      projectLabelsNow: projectFloatingLabels,
     };
 
     const handleResize = () => {
@@ -887,10 +1192,14 @@ export function LabViewport3D({
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       resizeObserver.disconnect();
-      renderer.domElement.removeEventListener('pointermove', handlePointerMove);
-      renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
-      renderer.domElement.removeEventListener('pointerup', handlePointerUp);
+      renderer.domElement.removeEventListener('pointermove', handlePointerMove, { capture: true });
+      renderer.domElement.removeEventListener('pointerdown', handlePointerDown, { capture: true });
+      renderer.domElement.removeEventListener('pointerup', handlePointerUp, { capture: true });
       renderer.domElement.removeEventListener('pointerleave', handlePointerLeave);
+      if (dragWarningTimerRef.current !== null) {
+        window.clearTimeout(dragWarningTimerRef.current);
+        dragWarningTimerRef.current = null;
+      }
       controls.dispose();
       if (currentApparatus) {
         scene.remove(currentApparatus.group);
@@ -902,6 +1211,10 @@ export function LabViewport3D({
       benchTrimBack.geometry.dispose();
       benchTrimLeft.geometry.dispose();
       benchTrimRight.geometry.dispose();
+      dropRingMesh.geometry.dispose();
+      dropDiscMesh.geometry.dispose();
+      dropRingMat.dispose();
+      dropDiscMat.dispose();
       mats.dispose();
       bgTex.dispose();
       envRT.dispose();
@@ -924,6 +1237,11 @@ export function LabViewport3D({
     sceneApiRef.current?.requestRender();
   }, [visualState, isPlaying, loupeEnabled, loupeZoom, showLabels, hoveredSample, hoveredSceneLabelId]);
 
+  // Synchronously preserve 3D label transforms and opacity across React commits (no hover flicker)
+  useLayoutEffect(() => {
+    sceneApiRef.current?.projectLabelsNow();
+  }, [visibleLabels, hoveredLabelId, visualState]);
+
   // Reframe camera automatically when switching between sub-simulators
   const prevCamKeyRef = useRef(cameraResetKey);
   useEffect(() => {
@@ -944,9 +1262,26 @@ export function LabViewport3D({
       {/* Dedicated isolated WebGL canvas container */}
       <div ref={mountRef} className="w-full h-full" />
 
+      {/* Live 3D Drag & Drop Instruction Pill */}
+      {dragHud && (
+        <div
+          className={`pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 rounded-full px-3.5 py-1.5 text-xs font-bold shadow-lg border transition-colors whitespace-nowrap ${
+            dragHud.isWarning
+              ? 'bg-amber-600/95 text-white border-amber-200'
+              : dragHud.overTarget
+                ? 'bg-emerald-600/95 text-white border-emerald-300'
+                : 'bg-sky-700/95 text-white border-sky-300'
+          }`}
+          data-testid="drag-drop-hud"
+        >
+          {dragHud.hint}
+        </div>
+      )}
+
       {/* Projected 3D Floating Instrument Labels Layer (hover-only by default, or all when toggled) */}
       {visibleLabels.length > 0 && (
         <div
+          ref={labelsOverlayRef}
           className="pointer-events-none absolute inset-0 z-10 overflow-hidden"
           data-testid="floating-3d-labels"
         >
@@ -963,7 +1298,6 @@ export function LabViewport3D({
                   position: 'absolute',
                   left: 0,
                   top: 0,
-                  opacity: 0,
                   willChange: 'transform',
                   zIndex: isHovered ? 30 : 10,
                 }}

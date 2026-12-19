@@ -52,6 +52,8 @@ export interface TitrationWorkflowState {
   buretteZeroingAnim: boolean;
   buretteZeroStartEpochMs?: number;
   reactantsMixed: boolean;
+  preMixReacting?: boolean;
+  preMixStartEpochMs?: number;
   pouringIntoCupsAnim?: boolean;
   pipetteDistributing?: boolean;
   pipetteDistributedCount?: number;
@@ -71,16 +73,33 @@ export interface TitrationWorkflowState {
   continuousDrip: boolean;
   singleDropPulse?: boolean;
   starchAdded: boolean;
+  starchAddingAnim?: boolean;
+  starchAnimStartEpochMs?: number;
+  discardToSinkAnim?: boolean;
+  discardToSinkStartEpochMs?: number;
+  discardColorHex?: number;
   recordedPoints: RecordedTitrationPoint[];
+  /** Reactant pre-mixing workflow flags across all 4 Unit 1 methods */
+  titrationR1Added?: boolean;
+  titrationR2Added?: boolean;
+  conductSolventAdded?: boolean;
   /** Conductimetry strict protocol flags */
   conductProbeRinsed?: boolean;
   conductProbeImmersed?: boolean;
   conductReactionStarted?: boolean;
   /** Pressure strict protocol flags */
+  pressureAcidAdded?: boolean;
+  pressureMgAdded?: boolean;
   pressureReactantsAdded?: boolean;
   pressureSealedAndStarted?: boolean;
+  /** Safe learning incidents: bypassing ice-bath quench or loose gas stopper */
+  quenchBypassed?: boolean;
+  unquenchedElapsedMin?: number;
+  gasStopperLoose?: boolean;
   /** Gas volume strict protocol flags */
   gasCylFilledZeroed?: boolean;
+  gasAcidAdded?: boolean;
+  gasMgAdded?: boolean;
   gasSealedAndStarted?: boolean;
 }
 
@@ -88,7 +107,11 @@ export const INITIAL_TITRATION_WORKFLOW: TitrationWorkflowState = {
   buretteFilledAndZeroed: false,
   buretteZeroingAnim: false,
   buretteZeroStartEpochMs: 0,
+  titrationR1Added: false,
+  titrationR2Added: false,
   reactantsMixed: false,
+  preMixReacting: false,
+  preMixStartEpochMs: 0,
   pouringIntoCupsAnim: false,
   pipetteDistributing: false,
   pipetteStartEpochMs: 0,
@@ -106,13 +129,26 @@ export const INITIAL_TITRATION_WORKFLOW: TitrationWorkflowState = {
   continuousDrip: false,
   singleDropPulse: false,
   starchAdded: false,
+  starchAddingAnim: false,
+  starchAnimStartEpochMs: 0,
+  discardToSinkAnim: false,
+  discardToSinkStartEpochMs: 0,
+  discardColorHex: 0xe0f2fe,
   recordedPoints: [],
+  conductSolventAdded: false,
   conductProbeRinsed: false,
   conductProbeImmersed: false,
   conductReactionStarted: false,
+  pressureAcidAdded: false,
+  pressureMgAdded: false,
   pressureReactantsAdded: false,
   pressureSealedAndStarted: false,
+  quenchBypassed: false,
+  unquenchedElapsedMin: 0,
+  gasStopperLoose: false,
   gasCylFilledZeroed: false,
+  gasAcidAdded: false,
+  gasMgAdded: false,
   gasSealedAndStarted: false,
 };
 
@@ -394,18 +430,26 @@ export function computeUnit1Simulation(
     }
 
     // Active quenched ice-bath sample & Erlenmeyer titration chemistry
+    // Realistic incident: if ice quenching was bypassed/forgotten, the sample continues reacting!
     const hasSampleHeld =
       Boolean(titrationState.sampleToIceAnim) ||
       titrationState.sampleInIceBath ||
       titrationState.sampleInFlask;
+    const effectiveSampleT = titrationState.quenchBypassed
+      ? Math.min(maxTime, titrationState.sampleTimeMin + (titrationState.unquenchedElapsedMin ?? 0))
+      : titrationState.sampleTimeMin;
     const sampledX = hasSampleHeld
-      ? interpolateY(xSeries, titrationState.sampleTimeMin)
+      ? interpolateY(xSeries, effectiveSampleT)
       : 0;
     const quenchedI2MmolL = hasSampleHeld ? sampledX / vTotL : 0;
     const quenchedColor = computeBeerLambertColor(quenchedI2MmolL, false);
 
     // Equivalence volume VE = x / (5 * Ct) = (2 * n(I2)_sample) / Ct
     const currentSampleTrueVeMl = hasSampleHeld ? sampledX / (5 * cThio) : 0;
+    const isOvershoot =
+      titrationState.sampleInFlask &&
+      currentSampleTrueVeMl > 0.05 &&
+      titrationState.buretteVolumeAddedMl > currentSampleTrueVeMl + 0.15;
 
     const vb = titrationState.sampleInFlask
       ? titrationState.buretteVolumeAddedMl
@@ -477,7 +521,7 @@ export function computeUnit1Simulation(
             ? Math.max(0, n10 - pt.xMmol) / vTotL
             : pt.xMmol,
       sampleIndex: pt.sampleIndex,
-      label: `#${pt.sampleIndex + 1}`,
+      label: `${pt.sampleIndex + 1}`,
     }));
 
     const limitingNote =
@@ -661,6 +705,8 @@ export function computeUnit1Simulation(
       recordedCurvePoints,
       visualState: {
         unit1Method: 0,
+        quenchBypassed: titrationState.quenchBypassed ? 1 : 0,
+        buretteOvershoot: isOvershoot ? 1 : 0,
         progressRatio: xMax > 0 ? xNow / xMax : 0,
         flaskColorHex: flaskColor.hex,
         quenchedColorHex: quenchedColor.hex,
@@ -693,13 +739,26 @@ export function computeUnit1Simulation(
         activeSampleIndex: titrationState.activeSampleIndex ?? -1,
         nextSampleIndex,
         titratedCount: titratedSet.size,
+        titrationR1Added:
+          titrationState.titrationR1Added || titrationState.reactantsMixed ? 1 : 0,
+        titrationR2Added:
+          titrationState.titrationR2Added || titrationState.reactantsMixed ? 1 : 0,
         reactantsMixed: titrationState.reactantsMixed ? 1 : 0,
+        preMixReacting: titrationState.preMixReacting ? 1 : 0,
+        preMixStartEpochMs: titrationState.preMixStartEpochMs ?? 0,
         pouringIntoCups: titrationState.pouringIntoCupsAnim ? 1 : 0,
         pipetteDistributing: titrationState.pipetteDistributing ? 1 : 0,
         pipetteDistributedCount:
           titrationState.pipetteDistributedCount ??
           (titrationState.reactantsMixed ? UNIT1_SAMPLE_COUNT : 0),
         pipetteStartEpochMs: titrationState.pipetteStartEpochMs ?? 0,
+        starchAdded: titrationState.starchAdded ? 1 : 0,
+        starchAddingAnim: titrationState.starchAddingAnim ? 1 : 0,
+        starchAnimStartEpochMs: titrationState.starchAnimStartEpochMs ?? 0,
+        discardToSinkAnim: titrationState.discardToSinkAnim ? 1 : 0,
+        discardToSinkStartEpochMs: titrationState.discardToSinkStartEpochMs ?? 0,
+        discardColorHex: titrationState.discardColorHex ?? 0xe0f2fe,
+        stopwatchSec: tClamped * 60,
         stirSpeed: 1.8 + (temp - 15) / 25,
         ...Object.fromEntries(
           sampleCupI2MmolL.flatMap((cVal, i) => {
@@ -973,7 +1032,10 @@ export function computeUnit1Simulation(
         sigmaVal: sigmaNow,
         gVal: gNow,
         tempC: temp,
+        stopwatchSec: tClamped * 60,
         stirSpeed: 2.0 + (temp - 15) / 25,
+        conductSolventAdded:
+          titrationState.conductSolventAdded || titrationState.conductReactionStarted ? 1 : 0,
         probeRinsed: titrationState.conductProbeRinsed ? 1 : 0,
         probeImmersed: titrationState.conductProbeImmersed ? 1 : 0,
         reactionStarted: titrationState.conductReactionStarted ? 1 : 0,
@@ -1030,8 +1092,10 @@ export function computeUnit1Simulation(
     },
   );
 
+  const isLeaking = Boolean(titrationState.gasStopperLoose);
   const xNow = interpolateY(xSeries, tClamped);
-  const pNowHpa = xToPressureHpa(xNow);
+  const rawPNowHpa = xToPressureHpa(xNow);
+  const pNowHpa = isLeaking ? p0Hpa : rawPNowHpa;
   const pMaxHpa = xToPressureHpa(xMax);
   const dpNowHpa = pNowHpa - p0Hpa;
   const dxDtNow =
@@ -1223,8 +1287,22 @@ export function computeUnit1Simulation(
         bubbleIntensity: Math.min(1, dxDtNow / 0.6),
         pressureHpa: pNowHpa,
         dpHpa: dpNowHpa,
+        pressureAcidAdded:
+          titrationState.pressureAcidAdded ||
+          titrationState.pressureReactantsAdded ||
+          titrationState.pressureSealedAndStarted
+            ? 1
+            : 0,
+        pressureMgAdded:
+          titrationState.pressureMgAdded ||
+          titrationState.pressureReactantsAdded ||
+          titrationState.pressureSealedAndStarted
+            ? 1
+            : 0,
         pressureReactantsAdded: titrationState.pressureReactantsAdded ? 1 : 0,
         pressureSealed: titrationState.pressureSealedAndStarted ? 1 : 0,
+        gasStopperLoose: isLeaking ? 1 : 0,
+        stopwatchSec: tClamped * 60,
       },
     };
   }
@@ -1270,8 +1348,9 @@ export function computeUnit1Simulation(
     },
   );
 
+  const isGasLeaking = Boolean(titrationState.gasStopperLoose);
   const xNow = interpolateY(xSeries, tClamped);
-  const vGasNowMl = xNow * vM;
+  const vGasNowMl = isGasLeaking ? 0 : xNow * vM;
   const vGasMaxMl = xMax * vM;
   const dxDtNow =
     kVol *
@@ -1463,7 +1542,12 @@ export function computeUnit1Simulation(
       gasVolumeMaxMl: vGasMaxMl,
       gasVolumeNorm: Math.min(1, vGasNowMl / 200),
       gasCylZeroed: titrationState.gasCylFilledZeroed ? 1 : 0,
+      gasAcidAdded:
+        titrationState.gasAcidAdded || titrationState.gasSealedAndStarted ? 1 : 0,
+      gasMgAdded:
+        titrationState.gasMgAdded || titrationState.gasSealedAndStarted ? 1 : 0,
       gasSealed: titrationState.gasSealedAndStarted ? 1 : 0,
+      gasStopperLoose: isGasLeaking ? 1 : 0,
       stopwatchSec: tClamped * 60,
       stirSpeed: 1.8 + (temp - 15) / 25,
     },

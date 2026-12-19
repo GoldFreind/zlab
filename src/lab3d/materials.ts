@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyBorosilicateFresnelShader } from './glbLoader';
 
 export interface LabMaterialLibrary {
   isSoftwareGl: boolean;
@@ -413,9 +414,10 @@ export function createLabMaterialLibrary(
     transparent: true,
     opacity: isSoftwareGl ? 0.28 : 1.0,
     depthWrite: false,
-    envMapIntensity: 2.4,
-    side: THREE.DoubleSide,
+    envMapIntensity: 2.8,
+    side: THREE.FrontSide,
   });
+  applyBorosilicateFresnelShader(glass, isSoftwareGl ? 0.12 : 0.08);
 
   const amberGlass = new THREE.MeshPhysicalMaterial({
     color: 0xb45309,
@@ -463,9 +465,10 @@ export function createLabMaterialLibrary(
     transparent: true,
     opacity: isSoftwareGl ? 0.34 : 1.0,
     depthWrite: false,
-    envMapIntensity: 2.4,
-    side: THREE.DoubleSide,
+    envMapIntensity: 2.8,
+    side: THREE.FrontSide,
   });
+  applyBorosilicateFresnelShader(glass, isSoftwareGl ? 0.12 : 0.08);
 
   const darkSteel = new THREE.MeshStandardMaterial({
     color: 0x2b3440,

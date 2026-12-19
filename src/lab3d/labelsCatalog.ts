@@ -14,11 +14,15 @@ export interface HoveredSampleInfo {
   timeMin: number;
 }
 
-const SAMPLE_CUP_COORDS: [number, number][] = (() => {
-  const coords: [number, number][] = [];
+const SAMPLE_CUP_COORDS: [number, number, number][] = (() => {
+  const coords: [number, number, number][] = [];
   for (let row = 0; row < 2; row++) {
     for (let col = 0; col < 5; col++) {
-      coords.push([-4.55 + col * 0.68, row === 0 ? -0.55 : 0.55]);
+      coords.push([
+        -0.421 + col * 0.048,
+        row === 0 ? 0.072 : 0.154,
+        row === 0 ? 0.025 : -0.044,
+      ]);
     }
   }
   return coords;
@@ -34,7 +38,7 @@ export function getLabelsForUnit(
   hoveredSample?: HoveredSampleInfo | null,
 ): FloatingLabelDef[] {
   // ===========================================================================
-  // 3AS UNIT 1: Kinetics (Titration / Conductimetry / Gas Pressure / Gas Volume)
+  // 3AS UNIT 1: Kinetics (4 Blender GLB experiments on bench.glb at 1:1 metric scale)
   // ===========================================================================
   if (unitId === '3as-u1-kinetics') {
     const method = Math.round(vs.unit1Method ?? 0);
@@ -44,54 +48,44 @@ export function getLabelsForUnit(
       const activeIdx = Math.round(vs.activeSampleIndex ?? -1);
       const titratedCount = Math.round(vs.titratedCount ?? 0);
 
-      let cupAnchor: [number, number, number] = [-3.19, 0.95, 0.55];
+      let cupAnchor: [number, number, number] = [-0.325, 0.155, -0.044];
       let cupDynamic: string | undefined = `${titratedCount}/10`;
 
       if (hoveredSample && hoveredSample.index >= 0 && hoveredSample.index < SAMPLE_CUP_COORDS.length) {
-        const [cx, cz] = SAMPLE_CUP_COORDS[hoveredSample.index];
-        cupAnchor = [cx, 0.95, cz];
+        cupAnchor = SAMPLE_CUP_COORDS[hoveredSample.index];
         const isDone = (vs[`cupTitrated_${hoveredSample.index}`] ?? 0) > 0.5;
         cupDynamic = isDone
-          ? `#${hoveredSample.index + 1} ✓`
-          : `#${hoveredSample.index + 1}`;
+          ? `${hoveredSample.index + 1} ✓`
+          : `${hoveredSample.index + 1}`;
       } else if (activeIdx >= 0 && activeIdx < SAMPLE_CUP_COORDS.length) {
-        const [cx, cz] = SAMPLE_CUP_COORDS[activeIdx];
-        cupAnchor = [cx, 0.95, cz];
-        cupDynamic = `#${activeIdx + 1}`;
+        cupAnchor = SAMPLE_CUP_COORDS[activeIdx];
+        cupDynamic = `${activeIdx + 1}`;
       }
 
       return [
         {
-          id: 'u1-main-beaker',
-          title: 'البيشر الرئيسي (100 mL)',
-          roleHint:
-            'يُحضّر فيه المزيج التفاعلي الابتدائي (100 mL) عند t = 0 ثم يُقسّم بالماصة على الكؤوس العشرة.',
-          anchor: [-1.35, 1.0, -0.95],
-          stemPx: 14,
-        },
-        {
           id: 'u1-burette',
-          title: 'سحاحة 50mL',
+          title: 'سحاحة 50 mL',
           dynamicValue: `${vAdded.toFixed(2)} mL`,
           roleHint:
             'تُملأ بمحلول ثيوكبريتات الصوديوم لمعايرة ثنائي اليود وتحديد حجم التكافؤ V_E.',
-          anchor: [0.0, 3.1, 0.25],
+          anchor: [0.135, 0.36, 0.005],
           stemPx: 14,
         },
         {
           id: 'u1-erlenmeyer',
-          title: 'دورق المعايرة',
+          title: 'بيشر المعايرة',
           roleHint:
             'يُفرغ فيه الكأس المبرّد أثناء التنقيط من السحاحة حتى زوال اللون عند التكافؤ.',
-          anchor: [0.42, 1.35, 0.25],
+          anchor: [0.135, 0.13, 0.005],
           stemPx: 14,
         },
         {
           id: 'u1-stirrer',
           title: 'محرك مغناطيسي',
           roleHint:
-            'يدوّر القضيب المغناطيسي داخل الدورق لضمان تجانس المزيج التفاعلي.',
-          anchor: [0.0, 0.25, 0.95],
+            'يدوّر القضيب المغناطيسي داخل البيشر لضمان تجانس المزيج التفاعلي.',
+          anchor: [0.135, 0.025, 0.085],
           stemPx: 12,
         },
         {
@@ -100,7 +94,15 @@ export function getLabelsForUnit(
           dynamicValue: `${(vs.iceBathTempC ?? 25).toFixed(1)} °C`,
           roleHint:
             'يُوضع فيه الكأس المختار لإيقاف التفاعل فوراً بالتبريد المفاجئ إلى 0°C.',
-          anchor: [2.85, 0.9, 0.35],
+          anchor: [-0.072, 0.06, -0.015],
+          stemPx: 14,
+        },
+        {
+          id: 'u1-icebottle',
+          title: 'قارورة ماء مثلج',
+          roleHint:
+            'تُستعمل لتبريد العينات وتخفيفها بالماء المثلج لإيقاف التفاعل كيميائياً وحرارياً.',
+          anchor: [-0.144, 0.12, -0.082],
           stemPx: 14,
         },
         {
@@ -108,7 +110,7 @@ export function getLabelsForUnit(
           title: '10 عينات',
           dynamicValue: cupDynamic,
           roleHint:
-            '10 كؤوس متماثلة (#1 إلى #10 بحجم 10 mL لكل كأس)؛ انقر على أي كأس لنقله إلى الحمام الجليدي.',
+            '10 كؤوس متماثلة (1 إلى 10 بحجم 10 mL لكل كأس)؛ انقر على أي كأس لنقله إلى الحمام الجليدي.',
           anchor: cupAnchor,
           stemPx: 14,
         },
@@ -117,15 +119,24 @@ export function getLabelsForUnit(
           title: 'صمغ النشاء',
           roleHint:
             'كاشف لوني يُضاف قبيل التكافؤ لتكوين معقد أزرق نيلي داكن مع I₂.',
-          anchor: [3.45, 1.25, -0.95],
+          anchor: [0.02, 0.105, 0.026],
           stemPx: 14,
         },
         {
-          id: 'u1-pipette',
-          title: 'ماصة عيارية (10 mL)',
+          id: 'u1-stopwatch',
+          title: 'ميقتية رقمية',
+          dynamicValue: `${Math.floor((vs.stopwatchSec ?? 0) / 60).toFixed(0)}:${String(Math.floor((vs.stopwatchSec ?? 0) % 60)).padStart(2, '0')}`,
           roleHint:
-            'ماصة زجاجية عيارية (10 mL) مزودة بإجاصة مص مطاطية حمراء لتقسيم المزيج بدقة.',
-          anchor: [2.35, 1.85, -0.82],
+            'تقيس الزمن المنقضي للتفاعل الكيميائي بدقة.',
+          anchor: [0.398, 0.088, 0.012],
+          stemPx: 14,
+        },
+        {
+          id: 'u1-mixers',
+          title: 'كؤوس المتفاعلين والمزيج',
+          roleHint:
+            'اسحب كأسي S₂O₈²⁻ و KI إلى البيشر الرئيسي لتحضير المزيج التفاعلي عند t = 0.',
+          anchor: [0.238, 0.088, 0.145],
           stemPx: 14,
         },
       ];
@@ -134,19 +145,27 @@ export function getLabelsForUnit(
     if (method === 1) {
       return [
         {
+          id: 'u1c-reactants',
+          title: 'كأسا المذيب والمتفاعل',
+          roleHint:
+            'اسحب كأس المذيب (ماء+أسيتون) ثم كأس R-Cl إلى بيشر التفاعل لبدء المتابعة.',
+          anchor: [0.004, 0.068, 0.128],
+          stemPx: 14,
+        },
+        {
           id: 'u1c-cell',
           title: 'خلية الناقلية',
           roleHint:
             'صفيحتا بلاتين مغمورتان في المحلول لقياس تغير الناقلية الكهربائية.',
-          anchor: [-0.48, 2.12, 0.2],
-          stemPx: 16,
+          anchor: [0.115, 0.2, 0.005],
+          stemPx: 14,
         },
         {
           id: 'u1c-beaker',
           title: 'بيشر التفاعل',
           roleHint:
             'يحوي المزيج التفاعلي فوق المحرك المغناطيسي.',
-          anchor: [-0.55, 1.54, 0.2],
+          anchor: [0.115, 0.115, 0.005],
           stemPx: 14,
         },
         {
@@ -155,7 +174,15 @@ export function getLabelsForUnit(
           dynamicValue: `${(vs.sigmaVal ?? 0).toFixed(2)} mS/cm`,
           roleHint:
             'يعرض الناقلية النوعية σ(t) والناقلية G(t) لحظياً.',
-          anchor: [1.45, 1.08, 0.1],
+          anchor: [-0.18, 0.135, 0.02],
+          stemPx: 14,
+        },
+        {
+          id: 'u1c-stopwatch',
+          title: 'ميقتية رقمية',
+          dynamicValue: `${Math.floor((vs.stopwatchSec ?? 0) / 60).toFixed(0)}:${String(Math.floor((vs.stopwatchSec ?? 0) % 60)).padStart(2, '0')}`,
+          roleHint: 'تسجل زمن المتابعة بالناقلية لحظياً.',
+          anchor: [0.34, 0.088, 0.012],
           stemPx: 14,
         },
       ];
@@ -164,28 +191,44 @@ export function getLabelsForUnit(
     if (method === 2) {
       return [
         {
+          id: 'u1p-reactants',
+          title: 'حمض HCl وشريط Mg(s)',
+          roleHint:
+            'اسحب كأس HCl ثم زجاجة الساعة الحاملة لشريط المغنيزيوم Mg(s) إلى الدورق قبل إحكام السدادة.',
+          anchor: [0.002, 0.068, 0.128],
+          stemPx: 14,
+        },
+        {
           id: 'u1p-flask',
           title: 'دورق التفاعل',
           roleHint:
             'وعاء محكم الإغلاق يتفاعل فيه المغنيزيوم مع الحمض منتجاً غاز H₂.',
-          anchor: [-0.65, 1.82, 0.2],
+          anchor: [0.115, 0.185, 0.005],
           stemPx: 14,
         },
         {
           id: 'u1p-tube',
           title: 'أنبوب التوصيل',
           roleHint:
-            'ينقل ضغط الغاز المتصاعد إلى حساس المانومتر.',
-          anchor: [-0.08, 2.5, 0.19],
+            'ينقل ضغط الغاز المتصاعد إلى حساس جهاز قياس الضغط.',
+          anchor: [0.01, 0.215, -0.005],
           stemPx: 14,
         },
         {
           id: 'u1p-manometer',
-          title: 'المانومتر',
+          title: 'مقياس الضغط',
           dynamicValue: `${(vs.pressureHpa ?? 1013).toFixed(0)} hPa`,
           roleHint:
             'يقيس الضغط الكلي للغاز P(t) لحظياً.',
-          anchor: [1.45, 1.16, 0.15],
+          anchor: [-0.195, 0.135, 0.02],
+          stemPx: 14,
+        },
+        {
+          id: 'u1p-stopwatch',
+          title: 'ميقتية رقمية',
+          dynamicValue: `${Math.floor((vs.stopwatchSec ?? 0) / 60).toFixed(0)}:${String(Math.floor((vs.stopwatchSec ?? 0) % 60)).padStart(2, '0')}`,
+          roleHint: 'تسجل الزمن الموافق لتغير الضغط.',
+          anchor: [0.34, 0.088, 0.012],
           stemPx: 14,
         },
       ];
@@ -193,11 +236,19 @@ export function getLabelsForUnit(
 
     return [
       {
+        id: 'u1g-reactants',
+        title: 'حمض HCl وشريط Mg(s)',
+        roleHint:
+          'اسحب كأس HCl ثم شريط المغنيزيوم الصلب Mg(s) إلى الدورق، ثم أغلق السدادة لبدء جمع غاز H₂.',
+        anchor: [-0.33, 0.068, 0.128],
+        stemPx: 14,
+      },
+      {
         id: 'u1g-flask',
         title: 'دورق التفاعل',
         roleHint:
           'دورق مسدود بإحكام يتفاعل فيه المغنيزيوم مع الحمض منطلقاً غاز H₂.',
-        anchor: [-1.28, 1.48, 0.2],
+        anchor: [-0.245, 0.16, 0.01],
         stemPx: 14,
       },
       {
@@ -205,25 +256,33 @@ export function getLabelsForUnit(
         title: 'أنبوب الغاز',
         roleHint:
           'ينقل غاز الهيدروجين المنطلق إلى المخبار المدرّج المنكوس.',
-        anchor: [-0.52, 2.28, 0.22],
+        anchor: [-0.03, 0.205, 0.005],
         stemPx: 14,
       },
       {
         id: 'u1g-cylinder',
-        title: 'مخبار مدرّج',
+        title: 'مخبار مدرّج (100 mL)',
         dynamicValue: `${(vs.gasVolumeMl ?? 0).toFixed(1)} mL`,
         roleHint:
           'يتجمع فيه غاز H₂ دافعاً الماء نحو الأسفل لقراءة حجم الغاز.',
-        anchor: [0.35, 1.75, 0.2],
+        anchor: [0.16, 0.28, 0.0],
         stemPx: 14,
       },
       {
-        id: 'u1g-console',
-        title: 'محلل الغاز',
-        dynamicValue: `${(vs.gasVolumeMl ?? 0).toFixed(1)} mL`,
+        id: 'u1g-trough',
+        title: 'حوض مائي',
         roleHint:
-          'يسجل الزمن وحجم الغاز اللحظي V_gaz(t).',
-        anchor: [1.98, 1.05, 0.35],
+          'حوض مائي شفاف لتجميع الغاز المنطلق بإزاحة الماء.',
+        anchor: [0.16, 0.095, 0.095],
+        stemPx: 12,
+      },
+      {
+        id: 'u1g-console',
+        title: 'ميقتية رقمية',
+        dynamicValue: `${Math.floor((vs.stopwatchSec ?? 0) / 60).toFixed(0)}:${String(Math.floor((vs.stopwatchSec ?? 0) % 60)).padStart(2, '0')}`,
+        roleHint:
+          'تسجل الزمن أثناء قياس حجم الغاز المنطلق V_gaz(t).',
+        anchor: [-0.425, 0.092, 0.01],
         stemPx: 14,
       },
     ];
@@ -397,63 +456,62 @@ export function getLabelsForUnit(
   if (unitId === '3as-u3-rc-rl') {
     const isRL = (vs.isRL ?? 0) > 0.5;
     const sw = Math.round(vs.switchPos ?? 1);
-    return [
+    const expIdx = Math.round(vs.unit3ExpIdx ?? 1);
+    const labels: FloatingLabelDef[] = [
       {
         id: 'u3-gen',
         title: 'المولد E',
-        dynamicValue: `${(vs.emf ?? 12).toFixed(1)} V`,
-        roleHint:
-          'يغذي الدارة بتوتر كهربائي ثابت.',
-        anchor: [-1.68, 1.08, 0.25],
+        dynamicValue: `${(vs.emf ?? 6).toFixed(1)} V`,
+        roleHint: 'يغذي الدارة بتوتر كهربائي مستمر.',
+        anchor: [-0.36, 0.08, -0.05],
         stemPx: 14,
       },
       {
         id: 'u3-switch',
-        title: 'البادلة K',
+        title: 'القاطعة / البادلة K',
         dynamicValue: `${sw}`,
-        roleHint:
-          'تحوّل الدارة بين الشحن والتفريغ والدارة المفتوحة.',
-        anchor: [-0.55, 0.46, -0.52],
-        stemPx: 14,
-      },
-      {
-        id: 'u3-resistor',
-        title: 'الناقل الأومي',
-        dynamicValue: `${(vs.R ?? 100).toFixed(0)} Ω`,
-        roleHint:
-          'يحدد شدة التيار وقيمة ثابت الزمن τ.',
-        anchor: [-0.42, 0.52, 0.92],
+        roleHint: 'تحوّل الدارة بين الشحن والتفريغ والدارة المفتوحة.',
+        anchor: [-0.22, 0.09, 0.06],
         stemPx: 14,
       },
       isRL
         ? {
             id: 'u3-coil',
-            title: 'الوشيعة',
+            title: 'الوشيعة (L, r)',
             dynamicValue: `${(vs.iCurMa ?? 0).toFixed(1)} mA`,
-            roleHint:
-              'تمانع تغيرات شدة التيار لحظياً وتخزن طاقة مغناطيسية.',
-            anchor: [0.82, 0.98, 0.15],
+            roleHint: 'تمانع تغيرات شدة التيار لحظياً وتخزن طاقة مغناطيسية.',
+            anchor: [0.14, 0.09, 0.05],
             stemPx: 14,
           }
         : {
             id: 'u3-capacitor',
-            title: 'المكثفة',
+            title: 'المكثفة C',
             dynamicValue: `${(vs.uCCur ?? 0).toFixed(2)} V`,
-            roleHint:
-              'تخزن الشحنات الكهربائية وطاقة كهربائية بين لبوسيها.',
-            anchor: [0.82, 1.24, 0.42],
+            roleHint: 'تخزن الشحنات الكهربائية وطاقة كهربائية بين لبوسيها.',
+            anchor: [expIdx === 5 ? -0.07 : 0.14, 0.08, 0.05],
             stemPx: 14,
           },
-      {
-        id: 'u3-scope',
-        title: 'راسم الاهتزاز',
-        dynamicValue: `τ = ${(vs.tauMs ?? 0).toFixed(2)} ms`,
-        roleHint:
-          'يعرض التطور اللحظي للتوتر والتيار مع الزمن.',
-        anchor: [1.88, 1.24, -0.62],
-        stemPx: 16,
-      },
     ];
+    if (expIdx === 5 || expIdx === 0) {
+      labels.push({
+        id: 'u3-scope',
+        title: 'راسم الاهتزاز المهبطي',
+        dynamicValue: `τ = ${(vs.tauMs ?? 0).toFixed(2)} ms`,
+        roleHint: 'يعرض التطور اللحظي للتوتر والتيار مع الزمن.',
+        anchor: [0.18, 0.21, -0.07],
+        stemPx: 16,
+      });
+    } else {
+      labels.push({
+        id: 'u3-ammeter',
+        title: 'الأمبيرمتر A',
+        dynamicValue: `${(vs.iCurMa ?? 0).toFixed(1)} mA`,
+        roleHint: 'يقيس شدة التيار الكهربائي اللحظية في الفرع.',
+        anchor: [-0.06, 0.14, -0.11],
+        stemPx: 14,
+      });
+    }
+    return labels;
   }
 
   // ===========================================================================

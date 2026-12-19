@@ -39,6 +39,8 @@ interface Unit3ControlPanelProps {
   switchPos: Unit3SwitchPos;
   onSwitchPosChange: (pos: Unit3SwitchPos) => void;
   snapshot: Unit3ExtendedSnapshot;
+  wireMask?: number;
+  onChangeWireMask?: (mask: number) => void;
 }
 
 export function Unit3ControlPanel({
@@ -47,6 +49,8 @@ export function Unit3ControlPanel({
   switchPos,
   onSwitchPosChange,
   snapshot,
+  wireMask = 15,
+  onChangeWireMask,
 }: Unit3ControlPanelProps) {
   return (
     <div
@@ -143,6 +147,44 @@ export function Unit3ControlPanel({
         </div>
       </div>
 
+      {/* Pin-to-Pin Breadboard Wiring Controls */}
+      {onChangeWireMask && (
+        <div className="rounded-lg border border-slate-200 bg-white p-2 flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold text-slate-800">
+              تركيب الدارة (اسحب المقابس 3D لتوصيلها):
+            </span>
+            <button
+              type="button"
+              data-testid="unit3-wire-toggle-btn"
+              onClick={() => onChangeWireMask((wireMask & 15) === 15 ? 0 : 15)}
+              className="px-2 py-0.5 text-[10px] font-bold rounded border border-sky-300 bg-sky-50 hover:bg-sky-100 text-sky-800"
+            >
+              {(wireMask & 15) === 15 ? 'تفكيك للتركيب اليدوي' : 'توصيل الكل ✓'}
+            </button>
+          </div>
+          <div className="grid grid-cols-4 gap-1">
+            {['E⁺↔K', 'K↔R', 'R↔C/L', 'C/L↔E⁻'].map((lbl, idx) => {
+              const wired = (wireMask & (1 << idx)) !== 0;
+              return (
+                <button
+                  key={lbl}
+                  type="button"
+                  onClick={() => onChangeWireMask(wireMask ^ (1 << idx))}
+                  className={`px-1 py-1 text-[10px] font-mono font-bold rounded border transition-colors ${
+                    wired
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                      : 'bg-amber-50 text-amber-800 border-amber-300'
+                  }`}
+                >
+                  {wired ? `✓ ${lbl}` : lbl}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Live Summary Badges */}
       <div className="grid grid-cols-2 gap-1.5">
         {snapshot.summaryBadges.map((b, i) => (
@@ -175,6 +217,8 @@ interface Unit4ControlPanelProps {
   indicatorKey: Unit4IndicatorKey;
   onIndicatorChange: (k: Unit4IndicatorKey) => void;
   snapshot: Unit4ExtendedSnapshot;
+  phCal?: { cal7: boolean; cal4: boolean; immersed: boolean };
+  onPhCalAction?: (step: 'cal7' | 'cal4' | 'immerse' | 'reset') => void;
 }
 
 export function Unit4ControlPanel({
@@ -183,6 +227,8 @@ export function Unit4ControlPanel({
   indicatorKey,
   onIndicatorChange,
   snapshot,
+  phCal,
+  onPhCalAction,
 }: Unit4ControlPanelProps) {
   const indicatorList: Unit4IndicatorKey[] = [
     'phenolphthalein',
@@ -308,6 +354,59 @@ export function Unit4ControlPanel({
           </span>
         </div>
       </div>
+
+      {/* 2-Point pH Meter Probe Calibration (Buffer pH=7 -> pH=4 -> Beaker) */}
+      {phCal && onPhCalAction && (
+        <div className="rounded-lg border border-sky-200 bg-white p-2 flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold text-slate-800">
+              معايرة مسبار الـ pH-متر (اسحب المسبار 3D أو اضغط):
+            </span>
+            <button
+              type="button"
+              onClick={() => onPhCalAction('reset')}
+              className="px-1.5 py-0.5 text-[10px] font-semibold rounded border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700"
+            >
+              إعادة المعايرة
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-1">
+            <button
+              type="button"
+              onClick={() => onPhCalAction('cal7')}
+              className={`px-1.5 py-1 text-[10px] font-bold rounded border ${
+                phCal.cal7
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                  : 'bg-sky-50 text-sky-900 border-sky-300'
+              }`}
+            >
+              {phCal.cal7 ? '✓ pH = 7.0' : '1. منظم pH=7'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onPhCalAction('cal4')}
+              className={`px-1.5 py-1 text-[10px] font-bold rounded border ${
+                phCal.cal4
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                  : 'bg-rose-50 text-rose-900 border-rose-300'
+              }`}
+            >
+              {phCal.cal4 ? '✓ pH = 4.0' : '2. منظم pH=4'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onPhCalAction('immerse')}
+              className={`px-1.5 py-1 text-[10px] font-bold rounded border ${
+                phCal.immersed
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                  : 'bg-amber-50 text-amber-900 border-amber-300'
+              }`}
+            >
+              {phCal.immersed ? '✓ في البيشر' : '3. غمر في البيشر'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Live Summary Badges */}
       <div className="grid grid-cols-2 gap-1.5">

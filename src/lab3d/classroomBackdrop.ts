@@ -33,14 +33,14 @@ export function createClassroomBackdrop(
   wallCanvas.height = 512;
   const wCtx = wallCanvas.getContext('2d')!;
   const wallGrad = wCtx.createLinearGradient(0, 0, 0, 512);
-  wallGrad.addColorStop(0.0, '#1e293b');
-  wallGrad.addColorStop(0.55, '#273549');
-  wallGrad.addColorStop(1.0, '#334155');
+  wallGrad.addColorStop(0.0, '#0c121b');
+  wallGrad.addColorStop(0.55, '#131d2a');
+  wallGrad.addColorStop(1.0, '#1c2838');
   wCtx.fillStyle = wallGrad;
   wCtx.fillRect(0, 0, 512, 512);
 
-  // Subtle architectural slate tile grid on lower wainscoting zone
-  wCtx.fillStyle = 'rgba(30, 41, 59, 0.35)';
+  // Subtle architectural dark slate tile grid on lower wainscoting zone
+  wCtx.fillStyle = 'rgba(15, 23, 42, 0.45)';
   wCtx.fillRect(0, 355, 512, 157);
   wCtx.strokeStyle = 'rgba(100, 116, 139, 0.28)';
   wCtx.lineWidth = 1.5;
@@ -95,9 +95,9 @@ export function createClassroomBackdrop(
   floorCanvas.width = 256;
   floorCanvas.height = 256;
   const fCtx = floorCanvas.getContext('2d')!;
-  fCtx.fillStyle = '#273549';
+  fCtx.fillStyle = '#121a26';
   fCtx.fillRect(0, 0, 256, 256);
-  fCtx.strokeStyle = '#334155';
+  fCtx.strokeStyle = '#1f2b3d';
   fCtx.lineWidth = 2;
   for (let p = 0; p <= 256; p += 64) {
     fCtx.beginPath();

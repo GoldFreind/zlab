@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computeUnit3Simulation, getDefaultUnit3Params } from './unit3Electric';
+import { computeElectricalExperimentState } from './useElectricalSolver';
 import {
   computeUnit4Simulation,
   evaluateIndicatorColor,
@@ -148,4 +149,59 @@ test('3AS U6 Esterification (primary/secondary/tertiary), 2AS U3 wire/coil, and 
   );
   assert.equal(circular.visualState.motionType, 1);
   assert.ok(circular.examExpectedValue > 0, 'Circular centripetal acceleration > 0');
+});
+
+test('3AS Specialized 5 Electrical Experiments: RC/RL Lamps, Electron Opposition, Iron Core, Freewheeling Diode & CRO INV_CH2', () => {
+  const baseInput = {
+    simTimeSec: 0,
+    switchPos: 1 as const,
+    emf: 6,
+    R: 100,
+    rCoil: 10,
+    C_uF: 4700,
+    L_H: 2.0,
+    R_L1: 12,
+    R_L2: 12,
+    ironCoreInserted: true,
+    diodeConnected: true,
+    scopeCircuitMode: 'rc' as const,
+    vDivCh1: 5,
+    vDivCh2: 5,
+    msDiv: 20,
+    posY1: -1.5,
+    posY2: 1.5,
+    invCh2: true,
+    dualMode: true,
+    holdRun: true,
+  };
+
+  // 1. exp_rc_lamps: L1 stays steady; L2 flashes at t=0 then dims at large t
+  const rcStart = computeElectricalExperimentState({ ...baseInput, expId: 'exp_rc_lamps', simTimeSec: 0 });
+  const rcEnd = computeElectricalExperimentState({ ...baseInput, expId: 'exp_rc_lamps', simTimeSec: 0.5 });
+  assert.ok(rcStart.l1Brightness > 0.8 && rcEnd.l1Brightness === rcStart.l1Brightness);
+  assert.ok(rcStart.l2Brightness > 0.8 && rcEnd.l2Brightness < 0.01);
+
+  // 2. exp_rc_micro: electron drift opposes conventional current I on charge & discharge
+  const micChg = computeElectricalExperimentState({ ...baseInput, expId: 'exp_rc_micro', emf: 12, R: 200, C_uF: 100, switchPos: 1, simTimeSec: 0.01 });
+  const micDis = computeElectricalExperimentState({ ...baseInput, expId: 'exp_rc_micro', emf: 12, R: 200, C_uF: 100, switchPos: 2, simTimeSec: 0.01 });
+  assert.ok(micChg.iMainA > 0 && micChg.electronSpeedNorm < 0);
+  assert.ok(micDis.iMainA < 0 && micDis.electronSpeedNorm > 0);
+
+  // 3. exp_rl_lamps: iron core multiplies tau (4x vs air core)
+  const rlAir = computeElectricalExperimentState({ ...baseInput, expId: 'exp_rl_lamps', ironCoreInserted: false, simTimeSec: 0.02 });
+  const rlIron = computeElectricalExperimentState({ ...baseInput, expId: 'exp_rl_lamps', ironCoreInserted: true, simTimeSec: 0.02 });
+  assert.ok(rlIron.tauSec > rlAir.tauSec * 3.5);
+  assert.ok(rlIron.l2Brightness < rlAir.l2Brightness);
+
+  // 4. exp_rl_magnetic: turn-off with diode keeps long decay & zero spark; without diode triggers Switch_Spark
+  const magDiode = computeElectricalExperimentState({ ...baseInput, expId: 'exp_rl_magnetic', switchPos: 0, diodeConnected: true, simTimeSec: 0.02 });
+  const magSpark = computeElectricalExperimentState({ ...baseInput, expId: 'exp_rl_magnetic', switchPos: 0, diodeConnected: false, simTimeSec: 0.02 });
+  assert.equal(magDiode.sparkIntensity, 0);
+  assert.ok(magDiode.bFieldNorm > 0.7);
+  assert.ok(magSpark.sparkIntensity > 0.5 && magSpark.bFieldNorm < 0.05);
+
+  // 5. exp_oscilloscope: INV_CH2 flips CH2 uR polarity cleanly under common ground
+  const croNormal = computeElectricalExperimentState({ ...baseInput, expId: 'exp_oscilloscope', emf: 12, R: 200, C_uF: 100, invCh2: false });
+  const croInv = computeElectricalExperimentState({ ...baseInput, expId: 'exp_oscilloscope', emf: 12, R: 200, C_uF: 100, invCh2: true });
+  assert.ok(croNormal.ch2Samples[0] < 0 && Math.abs(croNormal.ch2Samples[0] + croInv.ch2Samples[0]) < 1e-6);
 });

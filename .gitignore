@@ -11,3 +11,6 @@ vps_ssh.txt
 *key*.json
 credentials.json
 token.json
+*.mp4
+__pycache__/
+*.pyc
