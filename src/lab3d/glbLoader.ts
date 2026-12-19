@@ -14,6 +14,9 @@ export interface GlbLoadStatus {
   activeCount: number;
   itemsLoaded: number;
   itemsTotal: number;
+  progressPct: number;
+  loadedBytes: number;
+  totalBytes: number;
 }
 
 const glbListeners = new Set<(status: GlbLoadStatus) => void>();
@@ -21,7 +24,41 @@ let currentGlbStatus: GlbLoadStatus = {
   activeCount: 0,
   itemsLoaded: 0,
   itemsTotal: 0,
+  progressPct: 0,
+  loadedBytes: 0,
+  totalBytes: 0,
 };
+
+let glbReqSeq = 0;
+const activeByteMap = new Map<string, { loaded: number; total: number }>();
+
+function computeByteProgress(): { pct: number; loadedBytes: number; totalBytes: number } {
+  let loadedBytes = 0;
+  let totalBytes = 0;
+  let sumFraction = 0;
+  const count = activeByteMap.size;
+  if (count === 0) {
+    return { pct: 100, loadedBytes: 0, totalBytes: 0 };
+  }
+  for (const entry of activeByteMap.values()) {
+    loadedBytes += entry.loaded;
+    if (entry.total > 0) {
+      totalBytes += entry.total;
+      sumFraction += Math.min(0.96, entry.loaded / entry.total);
+    } else if (entry.loaded > 0) {
+      // Smooth asymptotic estimate when gzipped Transfer-Encoding: chunked omits Content-Length
+      sumFraction += Math.min(0.94, 1 - Math.exp(-entry.loaded / 1_100_000));
+    }
+  }
+  const itemRatio =
+    currentGlbStatus.itemsTotal > 0
+      ? currentGlbStatus.itemsLoaded / currentGlbStatus.itemsTotal
+      : 0;
+  const byteRatio = sumFraction / count;
+  const combined = Math.max(itemRatio * 0.92, byteRatio * 0.96);
+  const pct = Math.max(4, Math.min(99, Math.round(combined * 100)));
+  return { pct, loadedBytes, totalBytes };
+}
 
 function notifyGlbListeners() {
   const snapshot = { ...currentGlbStatus };
@@ -52,28 +89,40 @@ function getSharedLoadingManager(): THREE.LoadingManager {
     manager.onStart = (_url, loaded, total) => {
       batchBase = loaded;
       const batchTotal = Math.max(1, total - batchBase);
+      const bp = computeByteProgress();
       currentGlbStatus = {
         activeCount: Math.max(1, total - loaded),
         itemsLoaded: 0,
         itemsTotal: batchTotal,
+        progressPct: bp.pct,
+        loadedBytes: bp.loadedBytes,
+        totalBytes: bp.totalBytes,
       };
       notifyGlbListeners();
     };
     manager.onProgress = (_url, loaded, total) => {
       const batchTotal = Math.max(1, total - batchBase);
       const batchDone = Math.max(0, Math.min(batchTotal, loaded - batchBase));
+      const bp = computeByteProgress();
       currentGlbStatus = {
         activeCount: Math.max(0, total - loaded),
         itemsLoaded: batchDone,
         itemsTotal: batchTotal,
+        progressPct: Math.max(bp.pct, Math.round((batchDone / batchTotal) * 95)),
+        loadedBytes: bp.loadedBytes,
+        totalBytes: bp.totalBytes,
       };
       notifyGlbListeners();
     };
     manager.onLoad = () => {
+      activeByteMap.clear();
       currentGlbStatus = {
         activeCount: 0,
         itemsLoaded: currentGlbStatus.itemsTotal,
         itemsTotal: currentGlbStatus.itemsTotal,
+        progressPct: 100,
+        loadedBytes: currentGlbStatus.totalBytes || currentGlbStatus.loadedBytes,
+        totalBytes: currentGlbStatus.totalBytes || currentGlbStatus.loadedBytes,
       };
       notifyGlbListeners();
     };
@@ -84,7 +133,7 @@ function getSharedLoadingManager(): THREE.LoadingManager {
 
 /**
  * Returns a GLTFLoader configured with a local Draco decoder (/draco/)
- * and a shared LoadingManager so UI overlays track active .glb downloads.
+ * and live byte-level progress reporting so UI overlays display smooth 0%..100% progress.
  */
 export function createConfiguredGltfLoader(): GLTFLoader {
   const manager = getSharedLoadingManager();
@@ -94,6 +143,43 @@ export function createConfiguredGltfLoader(): GLTFLoader {
   }
   const loader = new GLTFLoader(manager);
   loader.setDRACOLoader(sharedDracoLoader);
+
+  const origLoad = loader.load.bind(loader);
+  loader.load = (url, onLoad, onProgress, onError) => {
+    const reqKey = `${url}#${++glbReqSeq}`;
+    activeByteMap.set(reqKey, { loaded: 0, total: 0 });
+    return origLoad(
+      url,
+      (gltf) => {
+        activeByteMap.delete(reqKey);
+        onLoad(gltf);
+      },
+      (xhr) => {
+        if (xhr) {
+          activeByteMap.set(reqKey, {
+            loaded: xhr.loaded ?? 0,
+            total: xhr.lengthComputable ? (xhr.total ?? 0) : 0,
+          });
+          const bp = computeByteProgress();
+          if (currentGlbStatus.activeCount > 0) {
+            currentGlbStatus = {
+              ...currentGlbStatus,
+              progressPct: bp.pct,
+              loadedBytes: bp.loadedBytes,
+              totalBytes: bp.totalBytes,
+            };
+            notifyGlbListeners();
+          }
+        }
+        onProgress?.(xhr);
+      },
+      (err) => {
+        activeByteMap.delete(reqKey);
+        onError?.(err);
+      },
+    );
+  };
+
   return loader;
 }
 

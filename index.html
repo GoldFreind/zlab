@@ -32,29 +32,25 @@
       @keyframes bootOrbitC { 0% { transform: rotateX(68deg) rotateY(82deg) rotateZ(240deg); } 100% { transform: rotateX(68deg) rotateY(82deg) rotateZ(600deg); } }
       @keyframes bootShock { 0% { transform: scale(0.75); opacity: 0.72; } 100% { transform: scale(1.95); opacity: 0; } }
       @keyframes bootFloat { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-6px); } }
-      @keyframes bootBar { 0% { transform: translateX(115%); } 100% { transform: translateX(-150%); } }
       #zlab-boot-loader {
         position: fixed; inset: 0; z-index: 9999;
-        display: flex; align-items: center; justify-content: center;
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
         padding: 24px; text-align: center; font-family: "Cairo", "IBM Plex Sans Arabic", sans-serif;
-        background: radial-gradient(circle at 75% 18%, #1e3a8a 0%, #0A1B3C 52%, #020617 100%);
-        color: #f8fafc; transition: opacity 0.38s ease, visibility 0.38s ease;
+        background: radial-gradient(circle at 50% 42%, #132c6b 0%, #07132c 52%, #020617 100%);
+        color: #f8fafc; transition: opacity 0.35s ease, visibility 0.35s ease;
       }
       #zlab-boot-loader.is-done { opacity: 0; visibility: hidden; pointer-events: none; }
       #zlab-boot-loader .grid-bg {
         position: fixed; inset: 0; pointer-events: none; opacity: 0.14;
-        background-image: radial-gradient(rgba(148, 163, 184, 0.55) 1px, transparent 1px);
-        background-size: 26px 26px;
+        background-image: radial-gradient(rgba(148, 163, 184, 0.45) 1px, transparent 1px);
+        background-size: 28px 28px;
       }
-      #zlab-boot-loader .card {
-        position: relative; z-index: 2; max-width: 480px; width: 100%;
-        background: rgba(15, 31, 66, 0.80); backdrop-filter: blur(16px);
-        border: 1px solid rgba(56, 189, 248, 0.30); border-radius: 28px;
-        padding: 34px 26px; box-shadow: 0 28px 70px rgba(0, 0, 0, 0.58);
-        display: flex; flex-direction: column; align-items: center; gap: 12px;
+      #zlab-boot-loader .stage-wrap {
+        position: relative; z-index: 2; width: 100%; max-width: 540px;
+        display: flex; flex-direction: column; align-items: center; gap: 14px;
       }
       #zlab-boot-loader .atom-stage {
-        position: relative; width: 152px; height: 152px;
+        position: relative; width: 164px; height: 164px;
         display: flex; align-items: center; justify-content: center;
         perspective: 900px; transform-style: preserve-3d;
         animation: bootFloat 3.4s ease-in-out infinite;
@@ -79,34 +75,41 @@
       #zlab-boot-loader .orbit-2::after { background: #34D399; box-shadow: 0 0 12px 3px rgba(52, 211, 153, 0.95); }
       #zlab-boot-loader .orbit-3 { animation: bootOrbitC 3.6s linear infinite; border-color: rgba(129, 140, 248, 0.56); }
       #zlab-boot-loader .orbit-3::after { background: #A5B4FC; box-shadow: 0 0 12px 3px rgba(165, 180, 252, 0.95); }
-      #zlab-boot-loader .logo-wrap { width: 84px; height: 84px; display: flex; align-items: center; justify-content: center; }
-      #zlab-boot-loader .logo-wrap img { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 6px 18px rgba(56, 189, 248, 0.45)); }
+      #zlab-boot-loader .logo-wrap { width: 88px; height: 88px; display: flex; align-items: center; justify-content: center; }
+      #zlab-boot-loader .logo-wrap img { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 6px 22px rgba(56, 189, 248, 0.55)); }
       #zlab-boot-loader .launch-title {
-        font-size: 25px; font-weight: 800; margin: 4px 0 0 0;
+        font-size: 28px; font-weight: 800; margin: 4px 0 0 0;
         background: linear-gradient(90deg, #ffffff 0%, #bae6fd 50%, #a7f3d0 100%);
         -webkit-background-clip: text; -webkit-text-fill-color: transparent;
       }
       #zlab-boot-loader .welcome-msg {
-        font-size: 14px; font-weight: 700; color: #fde68a;
-        padding: 4px 16px; border-radius: 9999px;
-        background: rgba(251, 191, 36, 0.12); border: 1px solid rgba(253, 230, 138, 0.35);
+        font-size: 13px; font-weight: 700; color: #cbd5e1; letter-spacing: 0.02em;
+      }
+      #zlab-boot-loader .progress-hud {
+        width: min(420px, 84vw); display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 6px;
+      }
+      #zlab-boot-loader .pct-readout {
+        font-family: "IBM Plex Mono", monospace; font-size: 32px; font-weight: 800;
+        color: #7dd3fc; text-shadow: 0 0 22px rgba(56, 189, 248, 0.65); line-height: 1;
       }
       #zlab-boot-loader .bar {
-        width: 220px; height: 5px; border-radius: 999px;
-        background: rgba(255, 255, 255, 0.12); overflow: hidden;
+        width: 100%; height: 7px; border-radius: 9999px;
+        background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(56, 189, 248, 0.28);
+        overflow: hidden; box-shadow: 0 0 18px rgba(56, 189, 248, 0.14);
       }
       #zlab-boot-loader .bar > span {
-        display: block; width: 48%; height: 100%; border-radius: 999px;
-        background: linear-gradient(90deg, #38BDF8, #818CF8, #10B981);
-        animation: bootBar 1.15s ease-in-out infinite;
+        display: block; width: 12%; height: 100%; border-radius: 9999px;
+        background: linear-gradient(90deg, #0ea5e9 0%, #38bdf8 45%, #34d399 100%);
+        box-shadow: 0 0 14px rgba(56, 189, 248, 0.85);
+        transition: width 0.2s ease-out;
       }
-      #zlab-boot-loader .status { margin: 0; font-size: 13px; color: #cbd5e1; font-weight: 600; }
+      #zlab-boot-loader .status { margin: 0; font-size: 13px; color: #94a3b8; font-weight: 600; }
     </style>
   </head>
   <body class="bg-[#020617] text-[#0f172a] antialiased selection:bg-sky-200 selection:text-sky-950">
     <div id="zlab-boot-loader" role="status" aria-live="polite" aria-label="جاري تحميل المختبر الافتراضي">
       <div class="grid-bg"></div>
-      <div class="card">
+      <div class="stage-wrap">
         <div class="atom-stage">
           <div class="shockwave"></div>
           <div class="shockwave shockwave-2"></div>
@@ -119,10 +122,26 @@
         </div>
         <h1 class="launch-title">المختبر الافتراضي — زاد الأستاذ</h1>
         <div class="welcome-msg">منصة المحاكاة ثلاثية الأبعاد للعلوم الفيزيائية</div>
-        <div class="bar"><span></span></div>
-        <p class="status">جارٍ تهيئة بيئة المختبر والأدوات ثلاثية الأبعاد...</p>
+        <div class="progress-hud">
+          <div id="zlab-boot-pct" dir="ltr" class="pct-readout">12%</div>
+          <div class="bar"><span id="zlab-boot-fill"></span></div>
+          <p class="status">جارٍ تهيئة بيئة المختبر والأدوات ثلاثية الأبعاد...</p>
+        </div>
       </div>
     </div>
+    <script>
+      (function () {
+        var pctEl = document.getElementById('zlab-boot-pct');
+        var fillEl = document.getElementById('zlab-boot-fill');
+        var val = 12;
+        window.__zlabBootTimer = window.setInterval(function () {
+          val = Math.min(90, val + Math.max(1, Math.round((92 - val) * 0.14)));
+          if (pctEl) pctEl.textContent = val + '%';
+          if (fillEl) fillEl.style.width = val + '%';
+          if (val >= 90) window.clearInterval(window.__zlabBootTimer);
+        }, 120);
+      })();
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

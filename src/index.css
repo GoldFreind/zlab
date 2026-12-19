@@ -134,19 +134,31 @@
 }
 
 .zprof-loader-backdrop {
-  background: radial-gradient(circle at 75% 18%, #1e3a8a 0%, #0A1B3C 52%, #020617 100%);
+  background: radial-gradient(circle at 50% 42%, #132c6b 0%, #07132c 52%, #020617 100%);
   color: #f8fafc;
 }
 .zprof-grid-bg {
-  background-image: radial-gradient(rgba(148, 163, 184, 0.55) 1px, transparent 1px);
-  background-size: 26px 26px;
+  background-image: radial-gradient(rgba(148, 163, 184, 0.45) 1px, transparent 1px);
+  background-size: 28px 28px;
 }
-.zprof-card {
-  background: rgba(15, 31, 66, 0.80);
-  backdrop-filter: blur(16px);
-  border: 1px solid rgba(56, 189, 248, 0.30);
-  border-radius: 28px;
-  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.58);
+.zprof-ambient-glow {
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.22) 0%, rgba(16, 185, 129, 0.08) 45%, transparent 72%);
+}
+.zprof-progress-track {
+  position: relative;
+  height: 7px;
+  border-radius: 9999px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.65), 0 0 18px rgba(56, 189, 248, 0.14);
+  overflow: hidden;
+}
+.zprof-progress-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, #0ea5e9 0%, #38bdf8 45%, #34d399 100%);
+  box-shadow: 0 0 16px rgba(56, 189, 248, 0.85);
+  transition: width 0.22s ease-out;
 }
 .zprof-atom-stage {
   position: relative;

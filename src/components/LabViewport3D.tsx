@@ -1282,8 +1282,11 @@ export function LabViewport3D({
         title="المختبر الافتراضي — زاد الأستاذ"
         subtitle="جاري تحميل مجسمات المختبر ثلاثية الأبعاد"
         status="جاري تجهيز الأجهزة والزجاجيات..."
+        progressPct={glbLoadStatus.progressPct}
         itemsLoaded={glbLoadStatus.itemsLoaded}
         itemsTotal={glbLoadStatus.itemsTotal}
+        loadedBytes={glbLoadStatus.loadedBytes}
+        totalBytes={glbLoadStatus.totalBytes}
       />
 
       {/* Live 3D Drag & Drop Instruction Pill */}
